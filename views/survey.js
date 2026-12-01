@@ -7,11 +7,11 @@
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011750';
-import { icon } from '../lib/icons.js?v=202612011750';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011750';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011759';
+import { icon } from '../lib/icons.js?v=202612011759';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011759';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011750';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011759';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -123,7 +123,7 @@ export async function render(main, { projectId, floor }) {
       markEl: (m) => [markSvg(m.shape, m.color, 28), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
       onPlaceMark: (x, y) => isPlan && placeMark(plans[v.index], x, y),
       onEditMark: (m) => isPlan && editMark(plans[v.index], m),
-      onChange: () => { saveProject(p, { soon: true }); paintTools(); },
+      onChange: ({ marks } = {}) => { saveProject(p, { soon: true }); paintTools(); if (marks) drawMenu(); }, // マークが変わったら凡例も
     });
     wrap.append(pv.el, toolsBox);
     paintTools();
@@ -177,13 +177,13 @@ export async function render(main, { projectId, floor }) {
           toast(k ? `図面をタップすると「${k}」のマークを置けます` : `図面をタップすると ${MARK_SHAPES[s]} のマークを置けます（初めてなので器具の種類を聞きます）`);
         })),
       state.view?.kind === 'plan' && el('hr'),
-      btn(tool.mode === 'eraser', '消しゴム（触れた線を消す）', icon('eraser'), () => setTool({ mode: 'eraser', shape: null })),
+      btn(tool.mode === 'eraser', state.view?.kind === 'plan' ? '消しゴム（触れた線・マークを消す）' : '消しゴム（触れた線を消す）', icon('eraser'), () => setTool({ mode: 'eraser', shape: null })),
       btn(false, '元に戻す', icon('undo'), () => pv?.undo(), { disabled: !pv?.canUndo() }),
       btn(false, '全体を表示', icon('fit'), () => pv?.fit())].flat().filter(Boolean)); // 写真のときはマークの道具を出さない
   }
 
   // マークを変えたあと：図面と右のメニューだけ描き直す（拡大した位置はそのまま）
-  function refreshPlan() { pv?.refreshMarks(); drawMenu(); }
+  function refreshPlan() { pv?.refreshMarks(); drawMenu(); paintTools(); }
   function setShowLabels(on) { showLabels = on; localStorage.setItem(LABELS_KEY, on ? '1' : '0'); pv?.refreshMarks(); }
 
   // 図面をタップしてマークを置く：同じ形・同じ色がもうあれば、聞かずにその器具として置く
@@ -191,6 +191,7 @@ export async function render(main, { projectId, floor }) {
     const m = { id: null, shape: tool.shape, color: tool.color, x, y, kind: kindOf(p, tool.shape, tool.color) };
     if (!m.kind) return editMark(plan, m); // 初めての組み合わせ → 器具の種類を入れてもらう
     m.id = newId();
+    pv?.beforeChange(); // 「元に戻す」で取り消せるように
     planNote(plan).marks.push(m);
     refreshPlan();
     trySave(saveProject(p));
@@ -222,13 +223,13 @@ export async function render(main, { projectId, floor }) {
       { label: isNew ? '置く' : '保存', class: 'primary', onclick: () => {
         Object.assign(m, pick, { kind: kind.value.trim() });
         delete m.place; // 前の版の「場所」は使わない
-        if (isNew) { m.id = newId(); note.marks.push(m); }
+        if (isNew) { m.id = newId(); pv?.beforeChange(); note.marks.push(m); }
         if (m.kind) setKind(p, m.shape, m.color, m.kind);
         refreshPlan();
         trySave(saveProject(p));
       } },
     ];
-    if (!isNew) buttons.unshift({ label: 'このマークを削除', class: 'danger push-left', onclick: () => { note.marks.splice(note.marks.indexOf(m), 1); refreshPlan(); trySave(saveProject(p)); } });
+    if (!isNew) buttons.unshift({ label: 'このマークを削除', class: 'danger push-left', onclick: () => { pv?.beforeChange(); note.marks.splice(note.marks.indexOf(m), 1); refreshPlan(); trySave(saveProject(p)); } });
     const known = [...new Set([...allMarks(p).map((x) => x.kind).filter(Boolean), ...KIND_SUGGEST])];
     modal(isNew ? 'マークを置く' : 'マークを変更',
       el('div', { class: 'mark-form' },
