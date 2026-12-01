@@ -7,17 +7,19 @@
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011730';
-import { icon } from '../lib/icons.js?v=202612011730';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011730';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011739';
+import { icon } from '../lib/icons.js?v=202612011739';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011739';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011730';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011739';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
 let planMode = false;                         // 図面を見ているか（階を変えても図面のまま）
 const tool = { mode: 'pen', shape: null, color: COLORS[1].value, width: 1 }; // 書き込みの道具（最初は赤・中）
 let pv = null;                                // 図面の表示と書き込み（lib\plan-canvas.js）
+const LABELS_KEY = 'led-survey-mark-labels';
+let showLabels = localStorage.getItem(LABELS_KEY) !== '0'; // 図面のマークの横に器具の種類を出すか（この端末で覚えておく）
 
 export async function render(main, { projectId, floor }) {
   const p = getProject(projectId);
@@ -116,7 +118,7 @@ export async function render(main, { projectId, floor }) {
       pv = createPlanCanvas({
         plan: planNote(plans[v.index]),
         getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px }),
-        markEl: (m) => [markSvg(m.shape, m.color, 28), el('span', { class: 'mark-label' }, m.kind || '？')],
+        markEl: (m) => [markSvg(m.shape, m.color, 28), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
         onPlaceMark: (x, y) => placeMark(plans[v.index], x, y),
         onEditMark: (m) => editMark(plans[v.index], m),
         onChange: () => { saveProject(p, { soon: true }); paintTools(); },
@@ -181,6 +183,7 @@ export async function render(main, { projectId, floor }) {
 
   // マークを変えたあと：図面と右のメニューだけ描き直す（拡大した位置はそのまま）
   function refreshPlan() { pv?.refreshMarks(); drawMenu(); }
+  function setShowLabels(on) { showLabels = on; localStorage.setItem(LABELS_KEY, on ? '1' : '0'); pv?.refreshMarks(); }
 
   // 図面をタップしてマークを置く：同じ形・同じ色がもうあれば、聞かずにその器具として置く
   function placeMark(plan, x, y) {
@@ -287,15 +290,47 @@ export async function render(main, { projectId, floor }) {
       el('div', { class: 'menu-sec' },
         el('h4', {}, icon('memo', 18), '図面のメモ', el('small', {}, plan.floors.length > 1 ? `${plan.floors.join('・')} 共通` : floor)),
         memo),
+      // マークの凡例：同じ形・同じ色（＝同じ器具）は 1行にまとめて、この図面での個数を出す
       el('div', { class: 'menu-sec' },
-        el('h4', {}, icon('place', 18), 'マーク', el('small', {}, `${note.marks.length}個`)),
+        el('h4', {}, icon('place', 18), 'マーク（凡例）', el('small', {}, `${note.marks.length}個`)),
+        el('label', { class: 'check-row' },
+          el('input', { type: 'checkbox', checked: showLabels, onchange: (e) => setShowLabels(e.target.checked) }),
+          '図面のマークの横に器具の種類を出す'),
         note.marks.length
-          ? el('ul', { class: 'mark-list' }, note.marks.map((m) => el('li', {},
-              el('button', { onclick: () => editMark(plan, m) },
-                markSvg(m.shape, m.color, 22),
-                el('span', { class: 'mark-text' }, el('b', {}, m.kind || '（種類未入力）'))))))
-          : el('p', { class: 'sub' }, '左の道具で ●▲■ を選んで図面をタップすると、器具のマークを置けます')),
+          ? el('ul', { class: 'mark-list' }, legendOf(note.marks).map((g) => el('li', {},
+              el('button', { onclick: () => editKind(g) },
+                markSvg(g.shape, g.color, 22),
+                el('span', { class: 'mark-text grow' }, el('b', {}, g.kind || '（種類未入力）')),
+                el('span', { class: 'sub' }, `${g.count}個`)))))
+          : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます')),
     ];
+  }
+
+  // 凡例：形・色ごとにまとめる（置いた順）
+  function legendOf(marks) {
+    const map = new Map();
+    for (const m of marks) {
+      const k = `${m.shape}|${m.color}`;
+      if (!map.has(k)) map.set(k, { shape: m.shape, color: m.color, kind: kindOf(p, m.shape, m.color), count: 0 });
+      map.get(k).count++;
+    }
+    return [...map.values()];
+  }
+
+  // 凡例の行を押したとき：その器具の種類を変える（案件の中の同じ形・同じ色のマーク全部）
+  function editKind(g) {
+    const kind = el('input', { type: 'text', list: 'kind-list', placeholder: '例：ダウンライト', autocomplete: 'off' });
+    kind.value = g.kind;
+    const total = allMarks(p).filter((m) => m.shape === g.shape && m.color === g.color).length;
+    const known = [...new Set([...allMarks(p).map((x) => x.kind).filter(Boolean), ...KIND_SUGGEST])];
+    modal('器具の種類を変更',
+      el('div', { class: 'mark-form' },
+        el('div', { class: 'row' }, markSvg(g.shape, g.color, 28), el('span', { class: 'sub' }, `この案件の ${total}個のマークがまとめて変わります`)),
+        el('label', { class: 'field' }, el('span', { class: 'label' }, '器具の種類'), kind),
+        el('p', { class: 'sub' }, '1個だけ消したり動かしたりするときは、左の道具でマークを選んで、図面のマークを押してください'),
+        el('datalist', { id: 'kind-list' }, known.map((k) => el('option', { value: k })))),
+      [{ label: 'やめる' },
+        { label: '保存', class: 'primary', onclick: () => { setKind(p, g.shape, g.color, kind.value.trim()); refreshPlan(); trySave(saveProject(p)); } }]);
   }
 
   // 場所を新しく登録する

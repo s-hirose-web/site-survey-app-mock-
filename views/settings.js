@@ -1,8 +1,8 @@
 // 設定：保存の状態（使っている容量・消されにくい設定になっているか）と、動作確認用の見本の案件
-import { el, toast } from '../lib/dom.js?v=202612011730';
-import { icon } from '../lib/icons.js?v=202612011730';
-import { storageInfo, listProjects, trySave } from '../lib/data.js?v=202612011730';
-import { addSample, SAMPLE_NAME, lastSampleError } from '../lib/sample.js?v=202612011730';
+import { el, toast } from '../lib/dom.js?v=202612011739';
+import { icon } from '../lib/icons.js?v=202612011739';
+import { storageInfo, listProjects, trySave } from '../lib/data.js?v=202612011739';
+import { addSample, SAMPLE_NAME, lastSampleError } from '../lib/sample.js?v=202612011739';
 
 const mb = (n) => `${(n / 1024 / 1024).toFixed(n < 100 * 1024 * 1024 ? 1 : 0)} MB`;
 
@@ -30,7 +30,7 @@ export async function render(main) {
         'iPad では、ホーム画面に追加したアイコンから開いて使ってください。Safari のまま使うと、しばらく開かなかったときに iPad がデータを消すことがあります。')),
     el('section', { class: 'panel' },
       el('h3', {}, '見本の案件'),
-      el('p', { class: 'sub' }, `動作確認用の架空の案件「${SAMPLE_NAME}」（図面 1枚・写真 1枚）を追加します。いらなくなったら、案件情報の「編集」から削除できます。`),
+      el('p', { class: 'sub' }, `動作確認用の架空の案件「${SAMPLE_NAME}」（図面 4枚・写真 25枚）を追加します。いらなくなったら、案件情報の「編集」から削除できます。`),
       errBox,
       el('button', { onclick: async (e) => {
         const btn = e.currentTarget;

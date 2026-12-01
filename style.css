@@ -177,6 +177,9 @@ main.full { max-width: none; padding: 0; }
 .mark-list button { width: 100%; display: flex; align-items: center; gap: 10px; justify-content: flex-start; text-align: left; }
 .mark-text { display: flex; flex-direction: column; line-height: 1.3; }
 .mark-text small { color: var(--sub); }
+.mark-text.grow { flex: 1; }
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 6px; font-size: 14px; cursor: pointer; }
+.check-row input { width: 22px; height: 22px; margin: 0; }
 .menu-sec textarea { width: 100%; resize: vertical; }
 .mark-form .row { gap: 6px; }
 
