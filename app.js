@@ -7,16 +7,16 @@
 //   #/p/<案件ID>/survey/<階> … 現場調査
 //   #/settings               … 設定
 // title はヘッダーに出す画面の名前
-import { el, setPageTitle, toast } from './lib/dom.js?v=202612011700';
-import { icon } from './lib/icons.js?v=202612011700';
-import { loadAll, onSaveError } from './lib/data.js?v=202612011700';
-import { seedOnce } from './lib/sample.js?v=202612011700';
-import * as projects from './views/projects.js?v=202612011700';
-import * as projectNew from './views/project-new.js?v=202612011700';
-import * as project from './views/project.js?v=202612011700';
-import * as plans from './views/plans.js?v=202612011700';
-import * as survey from './views/survey.js?v=202612011700';
-import * as settings from './views/settings.js?v=202612011700';
+import { el, setPageTitle, toast } from './lib/dom.js?v=202612011709';
+import { icon } from './lib/icons.js?v=202612011709';
+import { loadAll, onSaveError } from './lib/data.js?v=202612011709';
+import { seedOnce, needsSeed } from './lib/sample.js?v=202612011709';
+import * as projects from './views/projects.js?v=202612011709';
+import * as projectNew from './views/project-new.js?v=202612011709';
+import * as project from './views/project.js?v=202612011709';
+import * as plans from './views/plans.js?v=202612011709';
+import * as survey from './views/survey.js?v=202612011709';
+import * as settings from './views/settings.js?v=202612011709';
 
 const ROUTES = [
   { re: /^\/$/, view: projects, menu: 'projects', title: '案件一覧' },
@@ -86,9 +86,17 @@ onSaveError(saveFailed);
 // 保存してあるデータを読んでから、最初の画面を出す
 try {
   await loadAll();
-  try { await seedOnce(); } catch (e) { console.error(e); } // 見本が入らなくても使える
   window.addEventListener('hashchange', route);
   route();
+  // 見本の案件は画面を出してから裏で作る（iPad だと数十秒かかることがある）
+  if (needsSeed()) {
+    toast('見本の案件を作っています…（しばらくそのまま）');
+    seedOnce().then((p) => {
+      if (!p) return;
+      toast('見本の案件を入れました');
+      if ((location.hash.replace(/^#/, '') || '/') === '/') route(); // 案件一覧を開いていたら出し直す
+    }, (e) => { console.error(e); toast(`★見本の案件を作れませんでした：${e.message || e}`); }); // 見本が入らなくても使える
+  }
 } catch (e) {
   console.error(e);
   main.append(el('div', { class: 'err-box' }, `保存してあるデータを読めませんでした：${e.message || e}`));
