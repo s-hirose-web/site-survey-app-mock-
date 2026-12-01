@@ -157,6 +157,15 @@ main.full { max-width: none; padding: 0; }
 .tools .icon-btn { min-height: 40px; }
 .tools .icon-btn.on { background: #e3ecfb; box-shadow: inset 0 0 0 2px var(--accent); }
 
+/* 図面の表示と書き込み（lib\plan-canvas.js） */
+.plan-view { position: absolute; inset: 0; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.plan-canvas { position: absolute; inset: 0; display: block; touch-action: none; }
+.marks-layer { position: absolute; inset: 0; pointer-events: none; }
+.marks-layer .mark { pointer-events: none; }
+.marks-layer.clickable .mark { pointer-events: auto; cursor: pointer; }
+.width-label { font-weight: bold; font-size: 15px; }
+.tools .icon-btn:disabled { opacity: 0.35; }
+
 /* 図面とマーク */
 .plan-box { position: relative; background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .plan-box > img { display: block; width: 100%; height: 100%; pointer-events: none; }
