@@ -7,11 +7,11 @@
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011739';
-import { icon } from '../lib/icons.js?v=202612011739';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011739';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011750';
+import { icon } from '../lib/icons.js?v=202612011750';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011750';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011739';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011750';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -94,6 +94,7 @@ export async function render(main, { projectId, floor }) {
   function thumb(ph, place) {
     return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place }; draw(); } },
       imgFor(ph.thumb || ph.blob, { class: 'ph', alt: '' }),
+      ph.strokes?.length > 0 && el('span', { class: 'thumb-badge', title: '書き込みあり' }, icon('pen', 16)), // 一覧の小さい画像には線は入らないので印を出す
       el('span', { class: 'thumb-memo' }, ph.memo || 'メモなし'));
   }
 
@@ -113,19 +114,19 @@ export async function render(main, { projectId, floor }) {
     };
     const what = isPlan ? '図面' : '写真';
 
+    // 図面も写真も同じ部品で表示する（拡大縮小・ペン・消しゴム・元に戻す）。マークは図面だけ
     const wrap = el('div', { class: 'canvas-wrap' });
-    if (isPlan) {
-      pv = createPlanCanvas({
-        plan: planNote(plans[v.index]),
-        getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px }),
-        markEl: (m) => [markSvg(m.shape, m.color, 28), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
-        onPlaceMark: (x, y) => placeMark(plans[v.index], x, y),
-        onEditMark: (m) => editMark(plans[v.index], m),
-        onChange: () => { saveProject(p, { soon: true }); paintTools(); },
-      });
-      wrap.append(pv.el, toolsBox);
-      paintTools();
-    } else wrap.append(imgFor(v.photo.blob, { class: 'plan-img', alt: title }));
+    if (!isPlan && tool.mode === 'mark') Object.assign(tool, { mode: 'pen', shape: null });
+    pv = createPlanCanvas({
+      plan: isPlan ? planNote(plans[v.index]) : v.photo,
+      getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px }),
+      markEl: (m) => [markSvg(m.shape, m.color, 28), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
+      onPlaceMark: (x, y) => isPlan && placeMark(plans[v.index], x, y),
+      onEditMark: (m) => isPlan && editMark(plans[v.index], m),
+      onChange: () => { saveProject(p, { soon: true }); paintTools(); },
+    });
+    wrap.append(pv.el, toolsBox);
+    paintTools();
 
     const memo = !isPlan && el('textarea', { rows: 2, placeholder: 'テキストのメモ（例：ダウンライト 4台、1台点灯不良）' }, v.photo.memo);
     return el('div', { class: 'viewer' },
@@ -157,7 +158,7 @@ export async function render(main, { projectId, floor }) {
     ]);
   }
 
-  // 書き込みの道具（図面の左上に縦に並べる）。押しても図面は作り直さない（拡大した位置のまま）
+  // 書き込みの道具（図面・写真の左上に縦に並べる）。押しても作り直さない（拡大した位置のまま）
   const toolsBox = el('div', { class: 'tools' });
   function setTool(t) { Object.assign(tool, t); paintTools(); pv?.refreshMarks(); }
   function paintTools() {
@@ -169,16 +170,16 @@ export async function render(main, { projectId, floor }) {
       COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, el('i', { class: 'dot', 'data-c': c.value }),
         () => setTool({ color: c.value, mode: tool.mode === 'eraser' ? 'pen' : tool.mode }))),
       el('hr'),
-      Object.keys(MARK_SHAPES).map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
+      state.view?.kind === 'plan' && Object.keys(MARK_SHAPES).map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
         () => {
           setTool({ mode: 'mark', shape: s });
           const k = kindOf(p, s, tool.color);
           toast(k ? `図面をタップすると「${k}」のマークを置けます` : `図面をタップすると ${MARK_SHAPES[s]} のマークを置けます（初めてなので器具の種類を聞きます）`);
         })),
-      el('hr'),
+      state.view?.kind === 'plan' && el('hr'),
       btn(tool.mode === 'eraser', '消しゴム（触れた線を消す）', icon('eraser'), () => setTool({ mode: 'eraser', shape: null })),
       btn(false, '元に戻す', icon('undo'), () => pv?.undo(), { disabled: !pv?.canUndo() }),
-      btn(false, '全体を表示', icon('fit'), () => pv?.fit())].flat());
+      btn(false, '全体を表示', icon('fit'), () => pv?.fit())].flat().filter(Boolean)); // 写真のときはマークの道具を出さない
   }
 
   // マークを変えたあと：図面と右のメニューだけ描き直す（拡大した位置はそのまま）

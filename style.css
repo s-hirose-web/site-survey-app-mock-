@@ -140,6 +140,7 @@ main.full { max-width: none; padding: 0; }
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .thumb { position: relative; flex-direction: column; align-items: stretch; padding: 0; overflow: hidden; background: var(--panel); min-height: 0; gap: 0; }
 .thumb .ph { height: 112px; width: 100%; object-fit: cover; }
+.thumb-badge { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 255, 255, 0.92); color: #d62828; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
 .thumb-memo { padding: 4px 8px; font-size: 13px; color: var(--sub); text-align: left; overflow: hidden; text-overflow: ellipsis; }
 /* 写真の見本（本番では写真が入る） */
 .ph { display: grid; place-items: center; background: linear-gradient(135deg, #eef2f6, #d9e0e8); color: #8c959f; }
