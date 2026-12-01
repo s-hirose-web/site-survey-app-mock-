@@ -7,16 +7,16 @@
 //   #/p/<案件ID>/survey/<階> … 現場調査
 //   #/settings               … 設定
 // title はヘッダーに出す画面の名前
-import { el, setPageTitle, toast } from './lib/dom.js?v=202612011718';
-import { icon } from './lib/icons.js?v=202612011718';
-import { loadAll, onSaveError } from './lib/data.js?v=202612011718';
-import { seedOnce, needsSeed } from './lib/sample.js?v=202612011718';
-import * as projects from './views/projects.js?v=202612011718';
-import * as projectNew from './views/project-new.js?v=202612011718';
-import * as project from './views/project.js?v=202612011718';
-import * as plans from './views/plans.js?v=202612011718';
-import * as survey from './views/survey.js?v=202612011718';
-import * as settings from './views/settings.js?v=202612011718';
+import { el, setPageTitle, toast } from './lib/dom.js?v=202612011730';
+import { icon } from './lib/icons.js?v=202612011730';
+import { loadAll, onSaveError } from './lib/data.js?v=202612011730';
+import { seedOnce, needsSeed } from './lib/sample.js?v=202612011730';
+import * as projects from './views/projects.js?v=202612011730';
+import * as projectNew from './views/project-new.js?v=202612011730';
+import * as project from './views/project.js?v=202612011730';
+import * as plans from './views/plans.js?v=202612011730';
+import * as survey from './views/survey.js?v=202612011730';
+import * as settings from './views/settings.js?v=202612011730';
 
 const ROUTES = [
   { re: /^\/$/, view: projects, menu: 'projects', title: '案件一覧' },
@@ -79,7 +79,9 @@ window.addEventListener('drop', (e) => e.preventDefault());
 // 保存に失敗したとき（容量がいっぱい など）
 function saveFailed(e) {
   console.error(e);
-  toast(e?.name === 'QuotaExceededError' ? '★保存できません：iPad の空き容量が足りません' : `★保存できませんでした：${e?.message || e}`);
+  if (e?.name === 'QuotaExceededError') return toast('★保存できません：iPad の空き容量が足りません');
+  const why = e ? [e.name, e.message].filter(Boolean).join('：') || String(e) : '理由がわかりません';
+  toast(`★保存できませんでした（${why}）。プライベートブラウズでは保存できません`);
 }
 onSaveError(saveFailed);
 

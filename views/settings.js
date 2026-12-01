@@ -1,8 +1,8 @@
 // 設定：保存の状態（使っている容量・消されにくい設定になっているか）と、動作確認用の見本の案件
-import { el, toast } from '../lib/dom.js?v=202612011718';
-import { icon } from '../lib/icons.js?v=202612011718';
-import { storageInfo, listProjects, trySave } from '../lib/data.js?v=202612011718';
-import { addSample, SAMPLE_NAME, lastSampleError } from '../lib/sample.js?v=202612011718';
+import { el, toast } from '../lib/dom.js?v=202612011730';
+import { icon } from '../lib/icons.js?v=202612011730';
+import { storageInfo, listProjects, trySave } from '../lib/data.js?v=202612011730';
+import { addSample, SAMPLE_NAME, lastSampleError } from '../lib/sample.js?v=202612011730';
 
 const mb = (n) => `${(n / 1024 / 1024).toFixed(n < 100 * 1024 * 1024 ? 1 : 0)} MB`;
 
