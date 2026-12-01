@@ -1,0 +1,336 @@
+// 現場調査画面
+//  左：見る場所（写真の一覧 ⇔ 写真1枚 ⇔ 図面）。図面には ●▲■ のマーク（器具の種類・場所・色）を置ける
+//  右：メニュー（階・場所・写真。図面を見ているときは 階・図面のメモ・マークの一覧）。× で閉じられる
+//
+//  図面：図面登録画面で「この図面は何階か」を決めておくと、その階で「図面」を押すだけで出る
+//        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
+//  写真：右で選んでいる「場所」に追加される（種類は分けない）
+// モック：追加・変更したものはメモリの中だけに持つ（再読み込みで消える）
+import { el, modal, notYet, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011627';
+import { icon } from '../lib/icons.js?v=202612011627';
+import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newMockId, MARK_SHAPES, COLORS, KIND_SUGGEST } from '../lib/mock.js?v=202612011627';
+
+// 画面を作り直しても覚えておくもの
+let menuOpen = true;                          // 右のメニューを開いているか
+let planMode = false;                         // 図面を見ているか（階を変えても図面のまま）
+const tool = { mode: 'pen', shape: null, color: COLORS[0].value }; // 書き込みの道具
+let resizeObs = null;
+
+export async function render(main, { projectId, floor }) {
+  const p = getProject(projectId);
+  if (!p) { main.append(el('div', { class: 'empty' }, 'この案件は見つかりません。', el('br'), el('a', { href: '#/' }, '案件一覧へ'))); return; }
+  const floors = floorList(p.floors);
+  if (!floors.includes(floor)) floor = floors[floors.length - 1];
+  setPageTitle('現場調査', p.name);
+  const data = floorData(p, floor);
+  const plans = plansOf(p, floor);
+  const base = `#/p/${encodeURIComponent(p.id)}`;
+  const floorUrl = (f) => `${base}/survey/${encodeURIComponent(f)}`;
+
+  // 画面の中だけの状態（階を変えると URL が変わり、作り直される）
+  const state = {
+    view: planMode && plans.length ? { kind: 'plan', index: 0 } : null,
+    place: data.places[0]?.name || null,
+  };
+
+  main.className = 'full';
+  const stage = el('section', { class: 'stage' });
+  const menu = el('aside', { class: 'survey-menu' });
+  const survey = el('div', { class: 'survey' }, stage, menu);
+  main.append(survey);
+
+  function draw() {
+    resizeObs?.disconnect(); resizeObs = null;
+    planMode = state.view?.kind === 'plan';
+    survey.classList.toggle('menu-closed', !menuOpen);
+    stage.replaceChildren(state.view ? viewer(state.view) : grid());
+    drawMenu();
+  }
+  const toggleMenu = () => { menuOpen = !menuOpen; draw(); };
+  // メニューを閉じているときだけ「開く」ボタンを出す（開いているときはメニューの × で閉じる）
+  const menuOpenBtn = () => !menuOpen && el('button', { class: 'icon-btn', 'aria-label': 'メニューを開く', title: 'メニューを開く', onclick: toggleMenu }, icon('menu'));
+
+  // 図面 ⇔ 写真 の切り替え
+  function viewSwitchBtn() {
+    if (state.view?.kind === 'plan') return el('button', { class: 'switch-btn', onclick: () => { state.view = null; draw(); } }, icon('image'), '写真');
+    return el('button', { class: `switch-btn${plans.length ? '' : ' off'}`,
+      onclick: () => {
+        if (!plans.length) { toast(`${floor} の図面はまだありません。案件情報 →「図面登録」で登録できます`); return; }
+        state.view = { kind: 'plan', index: 0 }; draw();
+      } }, icon('plan'), '図面');
+  }
+
+  // ================= 左：写真の一覧（場所ごと） =================
+  function grid() {
+    const s = floorSummary(p, floor);
+    const head = el('div', { class: 'stage-head' },
+      el('a', { class: 'back', href: base }, icon('back', 20), '案件に戻る'),
+      el('h2', {}, `${floor} の写真`),
+      el('span', { class: 'sub' }, `${s.photos}枚`),
+      el('span', { class: 'grow' }),
+      viewSwitchBtn(), menuOpenBtn());
+    const body = el('div', { class: 'stage-body' },
+      data.places.length
+        ? data.places.map((pl) => el('div', { class: `place-block${pl.name === state.place ? ' current' : ''}` },
+            el('h3', {},
+              el('button', { class: 'place-name', onclick: () => { state.place = pl.name; draw(); } }, icon('place', 18), pl.name),
+              el('small', {}, `${pl.photos.length}枚`),
+              pl.name === state.place && el('span', { class: 'pill on-pill' }, '撮影先')),
+            pl.photos.length
+              ? el('div', { class: 'thumbs' }, pl.photos.map((ph) => thumb(ph, pl.name)))
+              : el('p', { class: 'sub' }, 'まだ写真がありません')))
+        : el('div', { class: 'empty' },
+            icon('camera', 40), el('br'),
+            `${floor} の写真はまだありません。`, el('br'),
+            '右のメニューで「場所」を登録して、写真を撮ってください。'));
+    return el('div', { class: 'stage-inner' }, head, body);
+  }
+
+  function thumb(ph, place) {
+    return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place }; draw(); } },
+      ph.src ? el('img', { class: 'ph', src: ph.src, alt: '', draggable: 'false' }) : el('span', { class: 'ph' }, icon('image', 36)),
+      el('span', { class: 'thumb-memo' }, ph.memo || 'メモなし'));
+  }
+
+  // ================= 左：1枚を大きく表示（図面 or 写真） =================
+  function viewer(v) {
+    const isPlan = v.kind === 'plan';
+    const title = isPlan ? `${floor} の図面` : `${floor}・${v.place}`;
+
+    // 前後に移る：写真なら同じ階の写真の中、図面なら同じ階の図面の中
+    const flat = data.places.flatMap((pl) => pl.photos.map((photo) => ({ photo, place: pl.name })));
+    const idx = isPlan ? v.index : flat.findIndex((x) => x.photo === v.photo);
+    const count = isPlan ? plans.length : flat.length;
+    const go = (d) => {
+      if (isPlan) { if (plans[idx + d]) state.view = { kind: 'plan', index: idx + d }; }
+      else { const n = flat[idx + d]; if (n) state.view = { kind: 'photo', ...n }; }
+      draw();
+    };
+    const what = isPlan ? '図面' : '写真';
+
+    const wrap = el('div', { class: 'canvas-wrap' }, tools(isPlan));
+    if (isPlan) wrap.append(planBox(plans[v.index], wrap));
+    else wrap.append(v.photo.src
+      ? el('img', { class: 'plan-img', src: v.photo.src, alt: title, draggable: 'false' })
+      : el('div', { class: 'ph big' }, icon('image', 96), el('span', {}, '（写真の見本）')));
+
+    const memo = !isPlan && el('textarea', { rows: 2, placeholder: 'テキストのメモ（例：ダウンライト 4台、1台点灯不良）' }, v.photo.memo);
+    return el('div', { class: 'viewer' },
+      el('div', { class: 'stage-head' },
+        !isPlan && el('button', { onclick: () => { state.view = null; draw(); } }, icon('back', 20), '一覧'),
+        el('h2', {}, title),
+        count > 1 && el('button', { class: 'icon-btn', 'aria-label': `前の${what}`, disabled: idx <= 0, onclick: () => go(-1) }, icon('back')),
+        count > 1 && el('span', { class: 'sub' }, `${idx + 1} / ${count}`),
+        count > 1 && el('button', { class: 'icon-btn', 'aria-label': `次の${what}`, disabled: idx >= count - 1, onclick: () => go(1) }, icon('next')),
+        el('span', { class: 'grow' }),
+        viewSwitchBtn(), menuOpenBtn()),
+      wrap,
+      !isPlan && el('div', { class: 'memo-bar' },
+        icon('memo'), memo,
+        el('button', { class: 'primary', onclick: () => { v.photo.memo = memo.value.trim(); toast('メモを保存しました（モック：再読み込みで消えます）'); } }, '保存')));
+  }
+
+  // 書き込みの道具（左上に縦に並べる）。●▲■ は図面のときだけ
+  function tools(isPlan) {
+    const btn = (on, label, child, onclick) => el('button', { class: `icon-btn${on ? ' on' : ''}`, 'aria-label': label, title: label, onclick }, child);
+    return el('div', { class: 'tools' },
+      btn(tool.mode === 'pen', 'ペン', icon('pen'), () => { tool.mode = 'pen'; tool.shape = null; draw(); }),
+      el('hr'),
+      COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, el('i', { class: 'dot', 'data-c': c.value }), () => { tool.color = c.value; draw(); })),
+      isPlan && el('hr'),
+      isPlan && Object.keys(MARK_SHAPES).map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
+        () => { tool.mode = 'mark'; tool.shape = s; draw(); toast(`図面をタップすると ${MARK_SHAPES[s]} のマークを置けます`); })),
+      el('hr'),
+      btn(false, '消しゴム', icon('eraser'), notYet('消しゴム')),
+      btn(false, '文字を置く', icon('text'), notYet('文字を置く')),
+      btn(false, '元に戻す', icon('undo'), notYet('元に戻す')));
+  }
+
+  // 図面とマーク。図面の大きさに合わせてマークの位置を割合で置く
+  function planBox(plan, wrap) {
+    const note = planNote(plan);
+    const img = el('img', { src: plan.src, alt: `${floor} の図面`, draggable: 'false' });
+    const box = el('div', { class: `plan-box${tool.mode === 'mark' ? ' marking' : ''}` }, img,
+      note.marks.map((m) => el('button', { class: 'mark', style: null, 'aria-label': `${MARK_SHAPES[m.shape]} ${m.kind || '種類未入力'}`,
+        onclick: (e) => { e.stopPropagation(); editMark(plan, m); } },
+        markSvg(m.shape, m.color, 28), el('span', { class: 'mark-label' }, m.kind || '？'))));
+    // 位置は CSSOM で入れる（CSP で style 属性の文字列は使えないため）
+    [...box.querySelectorAll('.mark')].forEach((b, i) => { b.style.left = `${note.marks[i].x * 100}%`; b.style.top = `${note.marks[i].y * 100}%`; });
+
+    box.addEventListener('click', (e) => {
+      if (tool.mode !== 'mark') return;
+      const r = box.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      if (x < 0 || x > 1 || y < 0 || y > 1) return;
+      editMark(plan, { id: null, shape: tool.shape, color: tool.color, x, y, kind: '', place: state.place || '' });
+    });
+
+    // 表示できる広さに、図面の縦横比を保ったまま合わせる
+    const fit = () => {
+      if (!img.naturalWidth) return;
+      const W = wrap.clientWidth * 0.96, H = wrap.clientHeight * 0.96;
+      const s = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+      box.style.width = `${Math.round(img.naturalWidth * s)}px`;
+      box.style.height = `${Math.round(img.naturalHeight * s)}px`;
+    };
+    img.addEventListener('load', fit);
+    resizeObs = new ResizeObserver(fit);
+    resizeObs.observe(wrap);
+    return box;
+  }
+
+  // マークの登録・変更（器具の種類・場所・形・色）
+  function editMark(plan, m) {
+    const isNew = !m.id;
+    const pick = { shape: m.shape, color: m.color };
+    const kind = el('input', { type: 'text', list: 'kind-list', placeholder: '例：ダウンライト', autocomplete: 'off' });
+    kind.value = m.kind;
+    const place = el('input', { type: 'text', list: 'place-list', placeholder: '例：共用廊下', autocomplete: 'off' });
+    place.value = m.place;
+    const shapes = el('div', { class: 'row' });
+    const colors = el('div', { class: 'row' });
+    const paint = () => {
+      shapes.replaceChildren(...Object.keys(MARK_SHAPES).map((s) => el('button', { class: `icon-btn${pick.shape === s ? ' on' : ''}`, 'aria-label': MARK_SHAPES[s], onclick: () => { pick.shape = s; paint(); } }, markSvg(s, pick.color, 24))));
+      colors.replaceChildren(...COLORS.map((c) => el('button', { class: `icon-btn${pick.color === c.value ? ' on' : ''}`, 'aria-label': c.label, onclick: () => { pick.color = c.value; paint(); } }, el('i', { class: 'dot', 'data-c': c.value }))));
+    };
+    paint();
+    const note = planNote(plan);
+    const buttons = [
+      { label: 'やめる' },
+      { label: isNew ? '置く' : '保存', class: 'primary', onclick: () => {
+        Object.assign(m, pick, { kind: kind.value.trim(), place: place.value.trim() });
+        if (isNew) { m.id = newMockId(); note.marks.push(m); }
+        draw();
+      } },
+    ];
+    if (!isNew) buttons.unshift({ label: 'このマークを削除', class: 'danger push-left', onclick: () => { note.marks.splice(note.marks.indexOf(m), 1); draw(); } });
+    modal(isNew ? 'マークを置く' : 'マークを変更',
+      el('div', { class: 'mark-form' },
+        el('label', { class: 'field' }, el('span', { class: 'label' }, '器具の種類'), kind),
+        el('label', { class: 'field' }, el('span', { class: 'label' }, '場所'), place),
+        el('div', { class: 'field' }, el('span', { class: 'label' }, '形'), shapes),
+        el('div', { class: 'field' }, el('span', { class: 'label' }, '色'), colors),
+        el('datalist', { id: 'kind-list' }, KIND_SUGGEST.map((k) => el('option', { value: k }))),
+        el('datalist', { id: 'place-list' }, data.places.map((pl) => el('option', { value: pl.name })))),
+      buttons);
+    if (isNew) setTimeout(() => kind.focus(), 50);
+  }
+
+  // ================= 右：メニュー =================
+  function drawMenu() {
+    const i = floors.indexOf(floor);
+    const isPlan = state.view?.kind === 'plan';
+    const floorSelect = el('select', { class: 'grow', 'aria-label': '階', onchange: (e) => { location.hash = floorUrl(e.target.value); } },
+      floors.map((f) => { const n = floorSummary(p, f).photos; return el('option', { value: f, selected: f === floor }, n ? `${f}（写真 ${n}）` : f); }));
+
+    menu.replaceChildren(
+      el('div', { class: 'menu-top' },
+        el('span', { class: 'sub' }, 'メニュー'),
+        el('button', { class: 'icon-btn', 'aria-label': 'メニューを閉じる', onclick: toggleMenu }, icon('close'))),
+
+      // 階：ドロップダウン＋上下ボタン
+      el('div', { class: 'menu-sec' },
+        el('h4', {}, icon('building', 18), '階'),
+        el('div', { class: 'row nowrap' },
+          floorSelect,
+          el('a', { class: `button icon-btn${i <= 0 ? ' disabled' : ''}`, 'aria-label': '上の階', href: i > 0 ? floorUrl(floors[i - 1]) : null }, '▲'),
+          el('a', { class: `button icon-btn${i >= floors.length - 1 ? ' disabled' : ''}`, 'aria-label': '下の階', href: i < floors.length - 1 ? floorUrl(floors[i + 1]) : null }, '▼'))),
+
+      ...(isPlan ? planMenu(plans[state.view.index]) : photoMenu()),
+    );
+  }
+
+  // 写真を見ているとき：場所・写真
+  function photoMenu() {
+    const placeSelect = el('select', { class: 'grow', 'aria-label': '場所', disabled: !data.places.length, onchange: (e) => { state.place = e.target.value; draw(); } },
+      data.places.length
+        ? data.places.map((pl) => el('option', { value: pl.name, selected: pl.name === state.place }, pl.name))
+        : el('option', {}, '（場所がありません）'));
+    return [
+      el('div', { class: 'menu-sec' },
+        el('h4', {}, icon('place', 18), '場所'),
+        el('div', { class: 'row nowrap' }, placeSelect, el('button', { onclick: addPlace }, icon('plus', 18), '新規'))),
+      el('div', { class: 'menu-sec' },
+        el('h4', {}, icon('camera', 18), '写真', el('small', {}, state.place ? `→ ${state.place}` : '（先に場所を登録）')),
+        el('div', { class: 'row2' },
+          el('button', { class: 'shoot-btn primary', disabled: !state.place, onclick: () => addPhotos(true) }, icon('camera', 30), '撮影'),
+          el('button', { class: 'shoot-btn', disabled: !state.place, onclick: () => addPhotos(false) }, icon('image', 30), 'アルバムから追加'))),
+    ];
+  }
+
+  // 図面を見ているとき：図面のメモ・マークの一覧
+  function planMenu(plan) {
+    const note = planNote(plan);
+    const memo = el('textarea', { rows: 4, placeholder: 'この図面についてのメモ（出力するとき、図面の画像と一緒に保存）', oninput: () => { note.memo = memo.value; } }, note.memo);
+    return [
+      el('div', { class: 'menu-sec' },
+        el('h4', {}, icon('memo', 18), '図面のメモ', el('small', {}, plan.floors.length > 1 ? `${plan.floors.join('・')} 共通` : floor)),
+        memo),
+      el('div', { class: 'menu-sec' },
+        el('h4', {}, icon('place', 18), 'マーク', el('small', {}, `${note.marks.length}個`)),
+        note.marks.length
+          ? el('ul', { class: 'mark-list' }, note.marks.map((m) => el('li', {},
+              el('button', { onclick: () => editMark(plan, m) },
+                markSvg(m.shape, m.color, 22),
+                el('span', { class: 'mark-text' }, el('b', {}, m.kind || '（種類未入力）'), el('small', {}, m.place || '場所未入力'))))))
+          : el('p', { class: 'sub' }, '左の道具で ●▲■ を選んで図面をタップすると、器具のマークを置けます')),
+    ];
+  }
+
+  // 場所を新しく登録する
+  function addPlace() {
+    const input = el('input', { type: 'text', placeholder: '例：共用廊下、101号室前', maxlength: 50, autocomplete: 'off' });
+    const err = el('p', { class: 'err' });
+    modal(`${floor} に場所を追加`, el('div', {}, input, err), [
+      { label: 'やめる' },
+      { label: '追加', class: 'primary', onclick: () => {
+        const name = input.value.trim();
+        if (!name) { err.textContent = '場所の名前を入れてください'; return false; }
+        if (data.places.some((x) => x.name === name)) { err.textContent = 'この階にもうある場所です'; return false; }
+        data.places.push({ name, photos: [] });
+        state.place = name;
+        draw();
+      } },
+    ]);
+    setTimeout(() => input.focus(), 50);
+  }
+
+  // 撮影（すぐカメラ）・アルバムから追加（複数枚）
+  async function addPhotos(camera) {
+    const files = await pickImages({ camera, multiple: !camera });
+    if (!files.length) return;
+    const place = data.places.find((x) => x.name === state.place);
+    place.photos.push(...files.map((f) => ({ id: newMockId(), src: URL.createObjectURL(f), memo: '' })));
+    state.view = null;
+    draw();
+    toast(`「${place.name}」に ${files.length}枚 追加しました（モック：再読み込みで消えます）`);
+  }
+
+  draw();
+}
+
+// ●▲■ の形（SVG）
+function markSvg(shape, color, size) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+  svg.classList.add('mark-svg');
+  if (shape === 'cross') {
+    // ×：白いふちを下に敷いて、図面の線の上でも見えるようにする
+    const d = 'M5 5L19 19M19 5L5 19';
+    for (const [stroke, w] of [['#fff', 7], [color, 4]]) {
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', stroke);
+      path.setAttribute('stroke-width', w); path.setAttribute('stroke-linecap', 'round');
+      svg.append(path);
+    }
+    return svg;
+  }
+  const s = document.createElementNS(NS, shape === 'circle' ? 'circle' : shape === 'square' ? 'rect' : 'path');
+  if (shape === 'circle') { s.setAttribute('cx', 12); s.setAttribute('cy', 12); s.setAttribute('r', 9); }
+  else if (shape === 'square') { s.setAttribute('x', 3.5); s.setAttribute('y', 3.5); s.setAttribute('width', 17); s.setAttribute('height', 17); s.setAttribute('rx', 1.5); }
+  else s.setAttribute('d', 'M12 2.5L22 20.5H2z');
+  s.setAttribute('fill', color); s.setAttribute('stroke', '#fff'); s.setAttribute('stroke-width', 2); s.setAttribute('stroke-linejoin', 'round');
+  svg.append(s);
+  return svg;
+}
