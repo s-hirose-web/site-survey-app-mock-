@@ -6,11 +6,11 @@
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011709';
-import { icon } from '../lib/icons.js?v=202612011709';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011709';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011718';
+import { icon } from '../lib/icons.js?v=202612011718';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011718';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011709';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011718';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
