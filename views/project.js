@@ -2,9 +2,9 @@
 //   「図面登録」→ 図面登録画面 ／「現場調査をはじめる」→ 現場調査画面
 //   「調査結果を出力する」→ 書き出し（写真は JPEG、階・場所・メモを中に書き込む）
 //   右上の「案件一覧」で一覧に戻る
-import { el, modal, notYet } from '../lib/dom.js?v=202612011627';
-import { icon } from '../lib/icons.js?v=202612011627';
-import { getProject, floorList, floorSummary, floorLabel } from '../lib/mock.js?v=202612011627';
+import { el, modal, notYet, toast } from '../lib/dom.js?v=202612011649';
+import { icon } from '../lib/icons.js?v=202612011649';
+import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave } from '../lib/data.js?v=202612011649';
 
 export async function render(main, { projectId }) {
   const p = getProject(projectId);
@@ -28,13 +28,13 @@ export async function render(main, { projectId }) {
 
     el('div', { class: 'cols' },
       el('section', { class: 'panel' },
-        el('div', { class: 'panel-head' }, el('h3', {}, '案件情報'), el('button', { class: 'small', onclick: notYet('案件情報の編集') }, icon('edit', 18), '編集')),
+        el('div', { class: 'panel-head' }, el('h3', {}, '案件情報'), el('button', { class: 'small', onclick: () => editProject(p) }, icon('edit', 18), '編集')),
         el('dl', { class: 'kv' },
           el('dt', {}, '案件名'), el('dd', {}, p.name),
           el('dt', {}, '階数'), el('dd', {}, `${floorLabel(p.floors.low)}〜${floorLabel(p.floors.high)}`),
           el('dt', {}, '特殊階'), el('dd', {}, p.floors.extra.length ? p.floors.extra.join('、') : 'なし'),
-          el('dt', {}, '登録日'), el('dd', {}, p.createdAt),
-          el('dt', {}, '更新日'), el('dd', {}, p.updatedAt))),
+          el('dt', {}, '登録日'), el('dd', {}, dateOf(p.createdAt)),
+          el('dt', {}, '更新日'), el('dd', {}, dateOf(p.updatedAt)))),
       el('section', { class: 'panel' },
         el('h3', {}, '調査の状況'),
         el('div', { class: 'stats' },
@@ -58,6 +58,44 @@ export async function render(main, { projectId }) {
 }
 
 const stat = (label, value, note) => el('div', { class: 'stat' }, el('small', {}, label), el('b', {}, value), note && el('small', { class: 'warn' }, note));
+
+// 案件情報の編集：今は案件名の変更と、案件の削除（階数の変更はあとで）
+function editProject(p) {
+  const name = el('input', { type: 'text', maxlength: 100, autocomplete: 'off' });
+  name.value = p.name;
+  const err = el('p', { class: 'err' });
+  modal('案件情報の編集',
+    el('div', {},
+      el('label', { class: 'field' }, el('span', { class: 'label' }, '案件名'), name),
+      el('p', { class: 'sub' }, '階数・特殊階の変更はまだできません'),
+      err),
+    [
+      { label: 'この案件を削除', class: 'danger push-left', onclick: () => confirmDelete(p) },
+      { label: 'やめる' },
+      { label: '保存', class: 'primary', onclick: () => {
+        const v = name.value.trim();
+        if (!v) { err.textContent = '案件名を入れてください'; return false; }
+        p.name = v;
+        trySave(saveProject(p)).then((ok) => { if (ok) dispatchEvent(new HashChangeEvent('hashchange')); });
+      } },
+    ]);
+  setTimeout(() => name.focus(), 50);
+}
+
+function confirmDelete(p) {
+  const s = floorList(p.floors).map((f) => floorSummary(p, f));
+  const photos = s.reduce((a, x) => a + x.photos, 0);
+  modal('案件を削除',
+    el('div', {},
+      el('p', {}, `「${p.name}」を削除します。`),
+      el('p', { class: 'warn' }, `写真 ${photos}枚・図面 ${p.plans.length}枚もこの端末から消えます。元に戻せません。`)),
+    [
+      { label: 'やめる' },
+      { label: '削除する', class: 'danger', onclick: async () => {
+        if (await trySave(deleteProject(p))) { toast('案件を削除しました'); location.hash = '#/'; }
+      } },
+    ]);
+}
 
 function exportDialog(p) {
   modal('調査結果を出力する',

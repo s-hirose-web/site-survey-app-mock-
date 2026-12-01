@@ -5,10 +5,11 @@
 //  図面：図面登録画面で「この図面は何階か」を決めておくと、その階で「図面」を押すだけで出る
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
-// モック：追加・変更したものはメモリの中だけに持つ（再読み込みで消える）
-import { el, modal, notYet, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011627';
-import { icon } from '../lib/icons.js?v=202612011627';
-import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newMockId, MARK_SHAPES, COLORS, KIND_SUGGEST } from '../lib/mock.js?v=202612011627';
+// 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
+import { el, modal, notYet, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011649';
+import { icon } from '../lib/icons.js?v=202612011649';
+import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST,
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011649';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -88,7 +89,7 @@ export async function render(main, { projectId, floor }) {
 
   function thumb(ph, place) {
     return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place }; draw(); } },
-      ph.src ? el('img', { class: 'ph', src: ph.src, alt: '', draggable: 'false' }) : el('span', { class: 'ph' }, icon('image', 36)),
+      imgFor(ph.thumb || ph.blob, { class: 'ph', alt: '' }),
       el('span', { class: 'thumb-memo' }, ph.memo || 'メモなし'));
   }
 
@@ -110,9 +111,7 @@ export async function render(main, { projectId, floor }) {
 
     const wrap = el('div', { class: 'canvas-wrap' }, tools(isPlan));
     if (isPlan) wrap.append(planBox(plans[v.index], wrap));
-    else wrap.append(v.photo.src
-      ? el('img', { class: 'plan-img', src: v.photo.src, alt: title, draggable: 'false' })
-      : el('div', { class: 'ph big' }, icon('image', 96), el('span', {}, '（写真の見本）')));
+    else wrap.append(imgFor(v.photo.blob, { class: 'plan-img', alt: title }));
 
     const memo = !isPlan && el('textarea', { rows: 2, placeholder: 'テキストのメモ（例：ダウンライト 4台、1台点灯不良）' }, v.photo.memo);
     return el('div', { class: 'viewer' },
@@ -127,7 +126,21 @@ export async function render(main, { projectId, floor }) {
       wrap,
       !isPlan && el('div', { class: 'memo-bar' },
         icon('memo'), memo,
-        el('button', { class: 'primary', onclick: () => { v.photo.memo = memo.value.trim(); toast('メモを保存しました（モック：再読み込みで消えます）'); } }, '保存')));
+        el('button', { class: 'primary', onclick: async () => { v.photo.memo = memo.value.trim(); if (await trySave(saveProject(p))) toast('メモを保存しました'); } }, '保存'),
+        el('button', { class: 'icon-btn danger', 'aria-label': 'この写真を削除', title: 'この写真を削除', onclick: () => deletePhoto(v) }, icon('trash'))));
+  }
+
+  function deletePhoto(v) {
+    modal('写真を削除', el('p', {}, `「${v.place}」の写真を 1枚削除します。元に戻せません。`), [
+      { label: 'やめる' },
+      { label: '削除する', class: 'danger', onclick: async () => {
+        const pl = data.places.find((x) => x.name === v.place);
+        pl.photos.splice(pl.photos.indexOf(v.photo), 1);
+        state.view = null;
+        draw();
+        await trySave(async () => { await saveProject(p); await deleteBlobs(v.photo.blob, v.photo.thumb); });
+      } },
+    ]);
   }
 
   // 書き込みの道具（左上に縦に並べる）。●▲■ は図面のときだけ
@@ -149,7 +162,7 @@ export async function render(main, { projectId, floor }) {
   // 図面とマーク。図面の大きさに合わせてマークの位置を割合で置く
   function planBox(plan, wrap) {
     const note = planNote(plan);
-    const img = el('img', { src: plan.src, alt: `${floor} の図面`, draggable: 'false' });
+    const img = imgFor(plan.blob, { alt: `${floor} の図面` });
     const box = el('div', { class: `plan-box${tool.mode === 'mark' ? ' marking' : ''}` }, img,
       note.marks.map((m) => el('button', { class: 'mark', style: null, 'aria-label': `${MARK_SHAPES[m.shape]} ${m.kind || '種類未入力'}`,
         onclick: (e) => { e.stopPropagation(); editMark(plan, m); } },
@@ -199,11 +212,12 @@ export async function render(main, { projectId, floor }) {
       { label: 'やめる' },
       { label: isNew ? '置く' : '保存', class: 'primary', onclick: () => {
         Object.assign(m, pick, { kind: kind.value.trim(), place: place.value.trim() });
-        if (isNew) { m.id = newMockId(); note.marks.push(m); }
+        if (isNew) { m.id = newId(); note.marks.push(m); }
         draw();
+        trySave(saveProject(p));
       } },
     ];
-    if (!isNew) buttons.unshift({ label: 'このマークを削除', class: 'danger push-left', onclick: () => { note.marks.splice(note.marks.indexOf(m), 1); draw(); } });
+    if (!isNew) buttons.unshift({ label: 'このマークを削除', class: 'danger push-left', onclick: () => { note.marks.splice(note.marks.indexOf(m), 1); draw(); trySave(saveProject(p)); } });
     modal(isNew ? 'マークを置く' : 'マークを変更',
       el('div', { class: 'mark-form' },
         el('label', { class: 'field' }, el('span', { class: 'label' }, '器具の種類'), kind),
@@ -261,7 +275,7 @@ export async function render(main, { projectId, floor }) {
   // 図面を見ているとき：図面のメモ・マークの一覧
   function planMenu(plan) {
     const note = planNote(plan);
-    const memo = el('textarea', { rows: 4, placeholder: 'この図面についてのメモ（出力するとき、図面の画像と一緒に保存）', oninput: () => { note.memo = memo.value; } }, note.memo);
+    const memo = el('textarea', { rows: 4, placeholder: 'この図面についてのメモ（出力するとき、図面の画像と一緒に保存）', oninput: () => { note.memo = memo.value; saveProject(p, { soon: true }); } }, note.memo);
     return [
       el('div', { class: 'menu-sec' },
         el('h4', {}, icon('memo', 18), '図面のメモ', el('small', {}, plan.floors.length > 1 ? `${plan.floors.join('・')} 共通` : floor)),
@@ -290,6 +304,7 @@ export async function render(main, { projectId, floor }) {
         data.places.push({ name, photos: [] });
         state.place = name;
         draw();
+        trySave(saveProject(p));
       } },
     ]);
     setTimeout(() => input.focus(), 50);
@@ -300,10 +315,15 @@ export async function render(main, { projectId, floor }) {
     const files = await pickImages({ camera, multiple: !camera });
     if (!files.length) return;
     const place = data.places.find((x) => x.name === state.place);
-    place.photos.push(...files.map((f) => ({ id: newMockId(), src: URL.createObjectURL(f), memo: '' })));
+    toast('保存しています…');
+    let n = 0;
+    await trySave(async () => {
+      // 1枚ずつ保存して、そのたびに案件も書き戻す（途中で止まっても、そこまでは残る）
+      for (const f of files) { place.photos.push(await savePhoto(p.id, f)); n++; await saveProject(p); }
+    });
     state.view = null;
     draw();
-    toast(`「${place.name}」に ${files.length}枚 追加しました（モック：再読み込みで消えます）`);
+    if (n) toast(`「${place.name}」に ${n}枚 保存しました`);
   }
 
   draw();

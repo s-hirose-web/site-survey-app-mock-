@@ -1,10 +1,10 @@
 // 図面登録：案件の図面を登録し、それぞれ何階の図面かを選ぶ（2〜4F 共通のように複数階を選べる）
 //   「図面を登録」→ iPad が「写真を撮る／写真ライブラリ／ファイル」を聞いてくる（複数枚可）
 //   一覧の図面を押す → 階を選ぶ窓
-// モック：選んだ画像はメモリの中だけに持つ（再読み込みで消える）
-import { el, modal, pickImages, toast } from '../lib/dom.js?v=202612011627';
-import { icon } from '../lib/icons.js?v=202612011627';
-import { getProject, floorList, newMockId } from '../lib/mock.js?v=202612011627';
+// 図面の画像はこの端末の中（IndexedDB）に保存する
+import { el, modal, pickImages, toast } from '../lib/dom.js?v=202612011649';
+import { icon } from '../lib/icons.js?v=202612011649';
+import { getProject, floorList, newId, putBlob, deleteBlobs, imgFor, saveProject, trySave } from '../lib/data.js?v=202612011649';
 
 export async function render(main, { projectId }) {
   const p = getProject(projectId);
@@ -15,17 +15,20 @@ export async function render(main, { projectId }) {
   async function addPlans() {
     const files = await pickImages({ multiple: true });
     if (!files.length) return;
-    const added = files.map((f) => ({ id: newMockId(), src: URL.createObjectURL(f), floors: [] }));
-    p.plans.push(...added);
+    toast('保存しています…');
+    const ok = await trySave(async () => {
+      for (const f of files) p.plans.push({ id: newId(), blob: await putBlob(p.id, f), floors: [], memo: '', marks: [] });
+      await saveProject(p);
+    });
     draw();
-    toast(`${files.length}枚 登録しました。図面を押して、何階の図面かを選んでください`);
+    if (ok) toast(`${files.length}枚 登録しました。図面を押して、何階の図面かを選んでください`);
   }
 
   function draw() {
     list.replaceChildren(p.plans.length
       ? el('div', { class: 'plan-grid' }, p.plans.map((plan, i) =>
           el('button', { class: `plan-card${plan.floors.length ? '' : ' unset'}`, onclick: () => chooseFloors(plan, i) },
-            el('img', { src: plan.src, alt: `図面 ${i + 1}`, draggable: 'false' }),
+            imgFor(plan.blob, { alt: `図面 ${i + 1}` }),
             el('span', { class: 'plan-card-foot' },
               el('b', {}, `図面 ${i + 1}`),
               plan.floors.length
@@ -46,7 +49,7 @@ export async function render(main, { projectId }) {
     paint();
     modal(`図面 ${i + 1} は何階の図面？`,
       el('div', {},
-        el('img', { class: 'modal-img', src: plan.src, alt: '' }),
+        imgFor(plan.blob, { class: 'modal-img', alt: '' }),
         el('p', { class: 'sub' }, '同じ図面を使う階をすべて選んでください（例：2F〜4F 共通）'),
         grid,
         el('div', { class: 'row' },
@@ -55,14 +58,19 @@ export async function render(main, { projectId }) {
       [
         { label: 'この図面を削除', class: 'danger push-left', onclick: () => confirmDelete(plan, i) },
         { label: 'やめる' },
-        { label: '決定', class: 'primary', onclick: () => { plan.floors = sortFloors([...picked]); draw(); } },
+        { label: '決定', class: 'primary', onclick: () => { plan.floors = sortFloors([...picked]); draw(); trySave(saveProject(p)); } },
       ]);
   }
 
   function confirmDelete(plan, i) {
-    modal('図面を削除', el('p', {}, `図面 ${i + 1} を削除します。元に戻せません。`), [
+    const n = plan.marks?.length || 0;
+    modal('図面を削除', el('p', {}, `図面 ${i + 1} を削除します。${n ? `置いてあるマーク ${n}個とメモも消えます。` : ''}元に戻せません。`), [
       { label: 'やめる' },
-      { label: '削除する', class: 'danger', onclick: () => { p.plans.splice(p.plans.indexOf(plan), 1); draw(); } },
+      { label: '削除する', class: 'danger', onclick: async () => {
+        p.plans.splice(p.plans.indexOf(plan), 1);
+        draw();
+        await trySave(async () => { await saveProject(p); await deleteBlobs(plan.blob); });
+      } },
     ]);
   }
 

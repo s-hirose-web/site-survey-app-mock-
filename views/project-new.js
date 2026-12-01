@@ -1,7 +1,7 @@
 // 案件情報登録：案件名・階数（最低階〜最上階）・特殊階（R・PH など）を入れて登録 → 案件画面へ
-import { el, toast } from '../lib/dom.js?v=202612011627';
-import { icon } from '../lib/icons.js?v=202612011627';
-import { addProject, floorLabel, floorList } from '../lib/mock.js?v=202612011627';
+import { el, toast } from '../lib/dom.js?v=202612011649';
+import { icon } from '../lib/icons.js?v=202612011649';
+import { addProject, floorLabel, floorList, trySave } from '../lib/data.js?v=202612011649';
 
 const LOW_OPTIONS = [-5, -4, -3, -2, -1, 1];
 const HIGH_MAX = 60;
@@ -36,12 +36,16 @@ export async function render(main) {
   high.addEventListener('change', refresh);
   extraInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(extraInput.value); } });
 
-  function submit() {
+  let busy = false;
+  async function submit() {
     const f = floors();
     if (!name.value.trim()) { err.textContent = '案件名を入れてください'; name.focus(); return; }
     if (f.low > f.high) { err.textContent = '階数を見直してください'; return; }
-    const p = addProject({ name: name.value.trim(), floors: f });
-    location.hash = `#/p/${encodeURIComponent(p.id)}`;
+    if (busy) return;
+    busy = true;
+    let p;
+    if (await trySave(async () => { p = await addProject({ name: name.value.trim(), floors: f }); })) location.hash = `#/p/${encodeURIComponent(p.id)}`;
+    busy = false;
   }
 
   main.append(

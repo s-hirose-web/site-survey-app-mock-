@@ -7,14 +7,16 @@
 //   #/p/<案件ID>/survey/<階> … 現場調査
 //   #/settings               … 設定
 // title はヘッダーに出す画面の名前
-import { el, setPageTitle } from './lib/dom.js?v=202612011627';
-import { icon } from './lib/icons.js?v=202612011627';
-import * as projects from './views/projects.js?v=202612011627';
-import * as projectNew from './views/project-new.js?v=202612011627';
-import * as project from './views/project.js?v=202612011627';
-import * as plans from './views/plans.js?v=202612011627';
-import * as survey from './views/survey.js?v=202612011627';
-import * as settings from './views/settings.js?v=202612011627';
+import { el, setPageTitle, toast } from './lib/dom.js?v=202612011649';
+import { icon } from './lib/icons.js?v=202612011649';
+import { loadAll, onSaveError } from './lib/data.js?v=202612011649';
+import { seedOnce } from './lib/sample.js?v=202612011649';
+import * as projects from './views/projects.js?v=202612011649';
+import * as projectNew from './views/project-new.js?v=202612011649';
+import * as project from './views/project.js?v=202612011649';
+import * as plans from './views/plans.js?v=202612011649';
+import * as survey from './views/survey.js?v=202612011649';
+import * as settings from './views/settings.js?v=202612011649';
 
 const ROUTES = [
   { re: /^\/$/, view: projects, menu: 'projects', title: '案件一覧' },
@@ -74,5 +76,20 @@ async function route() {
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
 
-window.addEventListener('hashchange', route);
-route();
+// 保存に失敗したとき（容量がいっぱい など）
+function saveFailed(e) {
+  console.error(e);
+  toast(e?.name === 'QuotaExceededError' ? '★保存できません：iPad の空き容量が足りません' : `★保存できませんでした：${e?.message || e}`);
+}
+onSaveError(saveFailed);
+
+// 保存してあるデータを読んでから、最初の画面を出す
+try {
+  await loadAll();
+  try { await seedOnce(); } catch (e) { console.error(e); } // 見本が入らなくても使える
+  window.addEventListener('hashchange', route);
+  route();
+} catch (e) {
+  console.error(e);
+  main.append(el('div', { class: 'err-box' }, `保存してあるデータを読めませんでした：${e.message || e}`));
+}

@@ -2,9 +2,9 @@
 // 一覧の上の「取り込み」欄：iPad で調査して出力したデータを、PC で開くときに取り込む（ドラッグ＆ドロップかクリックで選ぶ）
 //   出力データには案件名を入れない（漏れたときの備え）ので、取り込むときに案件名を付けるか、既存の案件を選ぶ
 // モック：ファイルを受け取って確認の窓を出すところまで。中身の読み込みはまだ
-import { el, modal, pickFiles, toast } from '../lib/dom.js?v=202612011627';
-import { icon } from '../lib/icons.js?v=202612011627';
-import { listProjects, floorList, floorSummary } from '../lib/mock.js?v=202612011627';
+import { el, modal, pickFiles, toast } from '../lib/dom.js?v=202612011649';
+import { icon } from '../lib/icons.js?v=202612011649';
+import { listProjects, floorList, floorSummary, dateOf } from '../lib/data.js?v=202612011649';
 
 const IMPORT_ACCEPT = '.zip,.jpg,.jpeg,.json'; // 形は「調査結果を出力する」と合わせて決める
 
@@ -84,6 +84,6 @@ function row(p) {
       el('span', { class: 'row-main' },
         el('b', {}, p.name),
         el('small', {}, `${floors[floors.length - 1]}〜${floors[0]}（${floors.length}階）・調査済み ${done}/${floors.length}階・写真 ${photos}枚`)),
-      el('span', { class: 'row-date' }, `更新 ${p.updatedAt}`),
+      el('span', { class: 'row-date' }, `更新 ${dateOf(p.updatedAt)}`),
       icon('next', 20)));
 }
