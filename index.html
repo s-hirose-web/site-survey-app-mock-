@@ -6,13 +6,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="LED調査">
-  <!-- 外への送信・外部の読み込みを禁止（GitHub Pages ではサーバーの設定が使えないので、画面の中にも書く） -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <!-- 外への送信・外部の読み込みを禁止（GitHub Pages ではサーバーの設定が使えないので、画面の中にも書く）
+       connect-src 'self' … 型番の読み取りのモデル（ocr\*.onnx）を同じ置き場所から読むため。外へは送れない
+       'wasm-unsafe-eval' … 型番の読み取りの部品（WebAssembly）を動かすため。文字列をプログラムとして動かす eval は禁止のまま -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <title>LED更新調査</title>
   <!-- ?v= は版番号。公開用に書き出すとき（tools\build-pages.mjs）に、全部のファイルで書き出した日時に置き換える -->
-  <link rel="stylesheet" href="./style.css?v=202612021535">
-  <script type="module" src="./app.js?v=202612021535"></script>
+  <link rel="stylesheet" href="./style.css?v=202612021651">
+  <script type="module" src="./app.js?v=202612021651"></script>
 </head>
 <body>
   <header class="topbar">

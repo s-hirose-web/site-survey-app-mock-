@@ -7,16 +7,16 @@
 //   #/p/<案件ID>/survey/<階> … 現場調査
 //   #/settings               … 設定
 // title はヘッダーに出す画面の名前
-import { el, setPageTitle, toast } from './lib/dom.js?v=202612021535';
-import { icon } from './lib/icons.js?v=202612021535';
-import { loadAll, onSaveError } from './lib/data.js?v=202612021535';
-import { seedOnce, needsSeed } from './lib/sample.js?v=202612021535';
-import * as projects from './views/projects.js?v=202612021535';
-import * as projectNew from './views/project-new.js?v=202612021535';
-import * as project from './views/project.js?v=202612021535';
-import * as plans from './views/plans.js?v=202612021535';
-import * as survey from './views/survey.js?v=202612021535';
-import * as settings from './views/settings.js?v=202612021535';
+import { el, setPageTitle, toast } from './lib/dom.js?v=202612021651';
+import { icon } from './lib/icons.js?v=202612021651';
+import { loadAll, onSaveError } from './lib/data.js?v=202612021651';
+import { seedOnce, needsSeed } from './lib/sample.js?v=202612021651';
+import * as projects from './views/projects.js?v=202612021651';
+import * as projectNew from './views/project-new.js?v=202612021651';
+import * as project from './views/project.js?v=202612021651';
+import * as plans from './views/plans.js?v=202612021651';
+import * as survey from './views/survey.js?v=202612021651';
+import * as settings from './views/settings.js?v=202612021651';
 
 const ROUTES = [
   { re: /^\/$/, view: projects, menu: 'projects', title: '案件一覧' },

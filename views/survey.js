@@ -8,12 +8,17 @@
 //  図面：図面登録画面で「この図面は何階か」を決めておくと、その階で「図面」を押すだけで出る
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
+//  型番：写真を追加すると、裏で銘板の型番を読み取る（lib\ocr.js。iPad の中だけで動く）。
+//        銘板が写っていれば右のメニューの「型番」に候補が出て、選んで登録できる。
+//        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
+//  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612021535';
-import { icon } from '../lib/icons.js?v=202612021535';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612021535';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612021651';
+import { icon } from '../lib/icons.js?v=202612021651';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612021651';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612021535';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612021651';
+import { scanPhoto, onOcrChange, ocrBusy, resumeOcr, hasPlate } from '../lib/ocr.js?v=202612021651';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -37,7 +42,7 @@ export async function render(main, { projectId, floor }) {
 
   // 画面の中だけの状態
   const state = {
-    view: planMode && plans.length ? { kind: 'plan', index: 0 } : null,
+    view: planMode ? { kind: 'plan', index: 0 } : null,
     place: data.places[0]?.name || null,
   };
   let scrollTarget = { floor, smooth: false }; // 写真の一覧で、次に描いたときにスクロールして見せる階
@@ -55,8 +60,8 @@ export async function render(main, { projectId, floor }) {
   function setFloor(f) {
     if (f === floor) return;
     pickFloor(f);
-    if (state.view?.kind === 'plan') state.view = plans.length ? { kind: 'plan', index: 0 } : null;
-    else state.view = null;
+    // 図面を見ているときは、図面のない階でも図面の画面のまま（「図面が登録されていません」と出す）
+    state.view = state.view?.kind === 'plan' ? { kind: 'plan', index: 0 } : null;
     scrollTarget = { floor: f, smooth: true };
     draw();
   }
@@ -91,10 +96,7 @@ export async function render(main, { projectId, floor }) {
   function viewSwitchBtn() {
     if (state.view?.kind === 'plan') return el('button', { class: 'switch-btn', onclick: () => { state.view = null; draw(); } }, icon('image'), '写真');
     return el('button', { class: `switch-btn${plans.length ? '' : ' off'}`,
-      onclick: () => {
-        if (!plans.length) { toast(`${floor} の図面はまだありません。案件情報 →「図面登録」で登録できます`); return; }
-        state.view = { kind: 'plan', index: 0 }; draw();
-      } }, icon('plan'), '図面');
+      onclick: () => { state.view = { kind: 'plan', index: 0 }; draw(); } }, icon('plan'), '図面');
   }
 
   // ================= 左：写真の一覧（全部の階を上から順に。階ごと・場所ごと） =================
@@ -138,12 +140,15 @@ export async function render(main, { projectId, floor }) {
     return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place, floor: f }; draw(); } },
       imgFor(ph.thumb || ph.blob, { class: 'ph', alt: '' }),
       ph.strokes?.length > 0 && el('span', { class: 'thumb-badge', title: '書き込みあり' }, icon('pen', 16)), // 一覧の小さい画像には線は入らないので印を出す
+      ph.ocr?.state === 'run' && el('span', { class: 'thumb-ocr run' }, '型番を読み取り中'),
+      hasPlate(ph) && el('span', { class: 'thumb-ocr' }, '銘板'),
       el('span', { class: 'thumb-memo' }, ph.memo || 'メモなし'));
   }
 
   // ================= 左：1枚を大きく表示（図面 or 写真） =================
   function viewer(v) {
     const isPlan = v.kind === 'plan';
+    if (isPlan && !plans[v.index]) return noPlan();
     const title = isPlan ? `${floor} の図面` : `${v.floor}・${v.place}`;
 
     // 前後に移る：写真なら全部の階の写真の中（一覧と同じ順）、図面ならいまの階の図面の中
@@ -185,7 +190,22 @@ export async function render(main, { projectId, floor }) {
       !isPlan && el('div', { class: 'memo-bar' },
         icon('memo'), memo,
         el('button', { class: 'primary', onclick: async () => { v.photo.memo = memo.value.trim(); if (await trySave(saveProject(p))) toast('メモを保存しました'); } }, '保存'),
+        el('button', { title: 'この写真の銘板の型番を読み取る（右のメニューの「型番」に候補が出る）', disabled: v.photo.ocr?.state === 'run',
+          onclick: () => { readAgain = v.photo; scanPhoto(p, v.photo); toast('型番を読み取っています。右のメニューの「型番」に候補が出ます'); } }, icon('fixture', 18), '型番を読む'),
         el('button', { class: 'icon-btn danger', 'aria-label': 'この写真を削除', title: 'この写真を削除', onclick: () => deletePhoto(v) }, icon('trash'))));
+  }
+
+  // 図面のない階で図面の画面を出したとき
+  function noPlan() {
+    return el('div', { class: 'viewer' },
+      el('div', { class: 'stage-head' },
+        el('h2', {}, `${floor} の図面`),
+        el('span', { class: 'grow' }),
+        viewSwitchBtn(), menuOpenBtn()),
+      el('div', { class: 'empty' },
+        icon('plan', 40), el('br'),
+        `${floor} の図面が登録されていません。`, el('br'),
+        '案件情報 →「図面登録」で登録できます。'));
   }
 
   function deletePhoto(v) {
@@ -196,14 +216,16 @@ export async function render(main, { projectId, floor }) {
         pl.photos.splice(pl.photos.indexOf(v.photo), 1);
         state.view = null;
         draw();
-        await trySave(async () => { await saveProject(p); await deleteBlobs(v.photo.blob, v.photo.thumb); });
+        // 登録した型番の写真として使っている小さい画像は残す（型番の候補に写真を出すため）
+        const used = new Set(modelsOf(p).map((m) => m.img));
+        await trySave(async () => { await saveProject(p); await deleteBlobs(...[v.photo.blob, v.photo.thumb].filter((id) => !used.has(id))); });
       } },
     ]);
   }
 
   // 書き込みの道具（図面・写真の左上に縦に並べる）。押しても作り直さない（拡大した位置のまま）
   const toolsBox = el('div', { class: 'tools' });
-  function setTool(t) { Object.assign(tool, t); paintTools(); pv?.refreshMarks(); }
+  function setTool(t) { Object.assign(tool, t); paintTools(); pv?.refreshMarks(); if (state.view?.kind === 'plan') drawMenu(); } // 凡例の「選んでいる」印も
   function paintTools() {
     const btn = (on, label, child, onclick, extra = {}) => el('button', { class: `icon-btn${on ? ' on' : ''}`, 'aria-label': label, title: label, onclick, ...extra }, child);
     const w = PEN_WIDTHS[tool.width];
@@ -277,6 +299,7 @@ export async function render(main, { projectId, floor }) {
     modal(isNew ? 'マークを置く' : 'マークを変更',
       el('div', { class: 'mark-form' },
         el('label', { class: 'field' }, el('span', { class: 'label' }, '器具の種類'), kind),
+        modelPicker(kind),
         el('div', { class: 'field' }, el('span', { class: 'label' }, '形'), shapes),
         el('div', { class: 'field' }, el('span', { class: 'label' }, '色'), colors),
         hint,
@@ -294,7 +317,8 @@ export async function render(main, { projectId, floor }) {
 
     menu.replaceChildren(
       el('div', { class: 'menu-top' },
-        el('span', { class: 'sub' }, 'メニュー'),
+        el('b', {}, isPlan ? '図面' : '撮影箇所'),
+        el('span', { class: 'grow' }),
         el('button', { class: 'icon-btn', 'aria-label': 'メニューを閉じる', onclick: toggleMenu }, icon('close'))),
 
       // 階：ドロップダウン＋上下ボタン
@@ -309,8 +333,96 @@ export async function render(main, { projectId, floor }) {
     );
   }
 
-  // 写真を見ているとき：場所・写真
+  // 写真を見ているとき：（撮影箇所）場所・写真 ／ 型番
   function photoMenu() {
+    paintModels();
+    return [...shootMenu(), modelBox];
+  }
+
+  // ---------------- 型番（銘板の写真から読み取った候補 → 選んで登録） ----------------
+  const modelBox = el('div', { class: 'menu-sec model-sec' });
+  const drafts = new Map(); // 写真 → 入力中の型番（描き直しても消えないように）
+  let readAgain = null;     // 「型番を読む」を押した写真（終わったら結果を知らせる）
+  const allPhotos = () => floors.flatMap((f) => (p.survey[f]?.places || []).flatMap((pl) => pl.photos.map((ph) => ({ ph, floor: f, place: pl.name }))));
+
+  function paintModels() {
+    const models = modelsOf(p);
+    const busy = ocrBusy();
+    const pending = allPhotos().filter((x) => hasPlate(x.ph) && !x.ph.ocr.handled)
+      .sort((a, b) => (b.ph.addedAt || '').localeCompare(a.ph.addedAt || ''));
+    modelBox.replaceChildren(...[
+      el('h4', {}, icon('fixture', 18), '型番',
+        el('small', {}, busy ? `読み取り中（残り ${busy}枚）` : `登録 ${models.length}件`)),
+      pending.map(pendingCard),
+      !pending.length && el('p', { class: 'sub' }, busy ? '写真の銘板を読み取っています…' : '銘板を撮ると、ここに型番の候補が出ます'),
+      models.length > 0 && el('ul', { class: 'model-list' }, models.map((m) => el('li', {},
+        imgFor(m.img, { class: 'model-img', alt: '' }),
+        el('span', { class: 'grow model-text' }, el('b', {}, m.value), el('small', {}, `${m.floor}・${m.place}`)),
+        el('button', { class: 'icon-btn', 'aria-label': `${m.value} を消す`, title: 'この型番を消す', onclick: () => deleteModel(m) }, icon('trash', 18))))),
+    ].flat().filter(Boolean));
+  }
+
+  // 候補の写真 1枚分：候補を押して選ぶ（直すこともできる）→「登録」
+  function pendingCard({ ph, floor: f, place }) {
+    const input = el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-label': '型番',
+      oninput: () => { drafts.set(ph, input.value); paintChips(); } });
+    input.value = drafts.get(ph) ?? ph.ocr.items[0].value;
+    const chips = el('div', { class: 'chips' });
+    const paintChips = () => chips.replaceChildren(...ph.ocr.items.slice(0, 6).map((it) => el('button', {
+      class: `cand${it.value === input.value.trim() ? ' on' : ''}`, title: it.note || '',
+      onclick: () => { input.value = it.value; drafts.set(ph, it.value); paintChips(); } }, it.value)));
+    paintChips();
+    const open = () => { state.view ={ kind: 'photo', photo: ph, place, floor: f }; draw(); };
+    return el('div', { class: 'model-card' },
+      el('div', { class: 'row nowrap' },
+        el('button', { class: 'model-photo', 'aria-label': '写真を大きく見る', onclick: open }, imgFor(ph.thumb || ph.blob, { class: 'model-img', alt: '' })),
+        el('div', { class: 'grow' }, el('small', { class: 'sub' }, `${f}・${place}`), chips)),
+      el('div', { class: 'row nowrap' },
+        input,
+        el('button', { class: 'primary', onclick: () => addModel(ph, f, place, input.value) }, '登録'),
+        el('button', { class: 'icon-btn', 'aria-label': '銘板ではない（候補を消す）', title: '銘板ではない（候補を消す）',
+          onclick: () => { ph.ocr.handled = true; drafts.delete(ph); paintModels(); draw(); trySave(saveProject(p)); } }, icon('close', 18))));
+  }
+
+  function addModel(ph, f, place, value) {
+    value = value.normalize('NFKC').trim().toUpperCase();
+    if (!value) { toast('型番を入れてください'); return; }
+    const models = modelsOf(p);
+    if (!models.some((m) => m.value === value)) {
+      models.push({ id: newId(), value, photo: ph.id, img: ph.thumb || ph.blob, floor: f, place, addedAt: new Date().toISOString() });
+      toast(`型番「${value}」を登録しました。図面のマークの「器具の種類」の候補に出ます`);
+    } else toast(`型番「${value}」はもう登録してあります`);
+    ph.ocr.handled = true;
+    drafts.delete(ph);
+    draw();
+    trySave(saveProject(p));
+  }
+
+  function deleteModel(m) {
+    modal('型番を消す', el('p', {}, `登録した型番「${m.value}」を消します（写真とマークはそのまま）。`), [
+      { label: 'やめる' },
+      { label: '消す', class: 'danger', onclick: () => {
+        const models = modelsOf(p);
+        models.splice(models.indexOf(m), 1);
+        draw();
+        trySave(saveProject(p));
+      } },
+    ]);
+  }
+
+  // 読み取りが進んだら：型番の欄と一覧の印を描き直す（図面・写真を大きく見ているときは、拡大した位置を保つためメニューだけ）
+  const stopOcr = onOcrChange(() => {
+    if (!survey.isConnected) { stopOcr(); return; }
+    if (readAgain && readAgain.ocr?.state !== 'run') {
+      const o = readAgain.ocr; readAgain = null;
+      toast(o.state === 'error' ? `読み取れませんでした（${o.error}）` : o.items.length ? `型番の候補が ${o.items.length}件 見つかりました` : '型番らしい文字は見つかりませんでした');
+    }
+    if (menu.contains(document.activeElement)) { paintModels(); return; } // 入力中はメニューを作り直さない
+    if (!state.view) draw(); else if (state.view.kind === 'photo') drawMenu();
+  });
+
+  // 撮影箇所：場所・写真
+  function shootMenu() {
     const placeSelect = el('select', { class: 'grow', 'aria-label': '場所', disabled: !data.places.length, onchange: (e) => { state.place = e.target.value; draw(); } },
       data.places.length
         ? data.places.map((pl) => el('option', { value: pl.name, selected: pl.name === state.place }, pl.name))
@@ -329,26 +441,39 @@ export async function render(main, { projectId, floor }) {
 
   // 図面を見ているとき：図面のメモ・マークの一覧
   function planMenu(plan) {
-    const note = planNote(plan);
-    const memo = el('textarea', { rows: 4, placeholder: 'この図面についてのメモ（出力するとき、図面の画像と一緒に保存）', oninput: () => { note.memo = memo.value; saveProject(p, { soon: true }); } }, note.memo);
+    const note = plan && planNote(plan);
+    const memo = note && el('textarea', { rows: 4, placeholder: 'この図面についてのメモ（出力するとき、図面の画像と一緒に保存）', oninput: () => { note.memo = memo.value; saveProject(p, { soon: true }); } }, note.memo);
+    const legend = legendOf(allMarks(p));
+    const here = (g) => (note ? note.marks.filter((m) => m.shape === g.shape && m.color === g.color).length : 0);
+    const onTool = (g) => tool.mode === 'mark' && tool.shape === g.shape && tool.color === g.color;
     return [
-      el('div', { class: 'menu-sec' },
+      note && el('div', { class: 'menu-sec' },
         el('h4', {}, icon('memo', 18), '図面のメモ', el('small', {}, plan.floors.length > 1 ? `${plan.floors.join('・')} 共通` : floor)),
         memo),
-      // マークの凡例：同じ形・同じ色（＝同じ器具）は 1行にまとめて、この図面での個数を出す
+      // マークの凡例：案件の全部の階で共通。同じ形・同じ色（＝同じ器具）は 1行。押すとそのマークを置ける
       el('div', { class: 'menu-sec' },
-        el('h4', {}, icon('place', 18), 'マーク（凡例）', el('small', {}, `${note.marks.length}個`)),
+        el('h4', {}, icon('place', 18), 'マーク（凡例）', el('small', {}, '全階共通')),
         el('label', { class: 'check-row' },
           el('input', { type: 'checkbox', checked: showLabels, onchange: (e) => setShowLabels(e.target.checked) }),
           '図面のマークの横に器具の種類を出す'),
-        note.marks.length
-          ? el('ul', { class: 'mark-list' }, legendOf(note.marks).map((g) => el('li', {},
-              el('button', { onclick: () => editKind(g) },
+        legend.length
+          ? el('ul', { class: 'mark-list' }, legend.map((g) => el('li', { class: onTool(g) ? 'picked' : '' },
+              el('button', { class: 'grow', title: 'このマークを置く', onclick: () => pickLegend(g) },
                 markSvg(g.shape, g.color, 22),
                 el('span', { class: 'mark-text grow' }, el('b', {}, g.kind || '（種類未入力）')),
-                el('span', { class: 'sub' }, `${g.count}個`)))))
-          : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます')),
-    ];
+                el('span', { class: 'sub' }, note ? `この図面 ${here(g)}／全 ${g.count}` : `全 ${g.count}個`)),
+              el('button', { class: 'icon-btn', 'aria-label': '器具の種類を変える', title: '器具の種類を変える', onclick: () => editKind(g) }, icon('edit', 18)))))
+          : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます'),
+        legend.length > 0 && el('p', { class: 'sub' }, '凡例を押すと、そのマークを図面に置けます（どの階の図面でも同じ器具として数えます）')),
+    ].filter(Boolean);
+  }
+
+  // 凡例を押したとき：そのマーク（形・色）を置く道具にする
+  function pickLegend(g) {
+    if (!plans[state.view?.index]) { toast(`${floor} の図面が登録されていないので、マークは置けません`); return; }
+    setTool({ mode: 'mark', shape: g.shape, color: g.color });
+    drawMenu();
+    toast(`図面をタップすると「${g.kind || MARK_SHAPES[g.shape]}」のマークを置けます`);
   }
 
   // 凡例：形・色ごとにまとめる（置いた順）
@@ -362,7 +487,21 @@ export async function render(main, { projectId, floor }) {
     return [...map.values()];
   }
 
-  // 凡例の行を押したとき：その器具の種類を変える（案件の中の同じ形・同じ色のマーク全部）
+  // 登録した型番を、写真付きの候補として並べる（押すと器具の種類の欄に入る）
+  function modelPicker(input) {
+    const models = modelsOf(p);
+    if (!models.length) return null;
+    const box = el('div', { class: 'model-pick' });
+    const paint = () => box.replaceChildren(...models.map((m) => el('button', {
+      class: `model-opt${input.value.trim() === m.value ? ' on' : ''}`, title: `${m.floor}・${m.place}`,
+      onclick: () => { input.value = m.value; paint(); } },
+      imgFor(m.img, { class: 'model-img', alt: '' }), el('b', {}, m.value))));
+    input.addEventListener('input', paint);
+    paint();
+    return el('div', { class: 'field' }, el('span', { class: 'label' }, '登録した型番から選ぶ'), box);
+  }
+
+  // 凡例の鉛筆を押したとき：その器具の種類を変える（案件の中の同じ形・同じ色のマーク全部）
   function editKind(g) {
     const kind = el('input', { type: 'text', list: 'kind-list', placeholder: '例：ダウンライト', autocomplete: 'off' });
     kind.value = g.kind;
@@ -372,6 +511,7 @@ export async function render(main, { projectId, floor }) {
       el('div', { class: 'mark-form' },
         el('div', { class: 'row' }, markSvg(g.shape, g.color, 28), el('span', { class: 'sub' }, `この案件の ${total}個のマークがまとめて変わります`)),
         el('label', { class: 'field' }, el('span', { class: 'label' }, '器具の種類'), kind),
+        modelPicker(kind),
         el('p', { class: 'sub' }, '1個だけ消したり動かしたりするときは、左の道具でマークを選んで、図面のマークを押してください'),
         el('datalist', { id: 'kind-list' }, known.map((k) => el('option', { value: k })))),
       [{ label: 'やめる' },
@@ -406,13 +546,18 @@ export async function render(main, { projectId, floor }) {
     let n = 0;
     await trySave(async () => {
       // 1枚ずつ保存して、そのたびに案件も書き戻す（途中で止まっても、そこまでは残る）
-      for (const f of files) { place.photos.push(await savePhoto(p.id, f)); n++; await saveProject(p); }
+      for (const f of files) {
+        const ph = await savePhoto(p.id, f);
+        place.photos.push(ph); n++; await saveProject(p);
+        scanPhoto(p, ph); // 裏で銘板の型番を読み取る（順番に 1枚ずつ）
+      }
     });
     state.view = null;
     draw();
-    if (n) toast(`「${place.name}」に ${n}枚 保存しました`);
+    if (n) toast(`「${place.name}」に ${n}枚 保存しました。銘板の型番を読み取っています`);
   }
 
+  resumeOcr(p); // 読み取りの途中で閉じた写真があれば、続きを読む
   draw();
 }
 
