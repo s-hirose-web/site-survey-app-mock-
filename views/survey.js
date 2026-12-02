@@ -8,17 +8,18 @@
 //  図面：図面登録画面で「この図面は何階か」を決めておくと、その階で「図面」を押すだけで出る
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
-//  型番：写真を追加すると、裏で銘板の型番を読み取る（lib\ocr.js。iPad の中だけで動く）。
-//        銘板が写っていれば右のメニューの「型番」に候補が出て、選んで登録できる。
+//  型番：写真を大きく出して「型番を読む」を押すと、銘板の型番を読み取る（lib\ocr.js。iPad の中だけで動く）。
+//        読み取りは遅いので、自動では読まない。押した順に 1枚ずつ読む（待機中・読み取り中 n% を出す）
+//        型番らしい文字があれば右のメニューの「型番」に候補が出て、選んで登録できる。
 //        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
 //  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612021651';
-import { icon } from '../lib/icons.js?v=202612021651';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612021651';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612021713';
+import { icon } from '../lib/icons.js?v=202612021713';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612021713';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612021651';
-import { scanPhoto, onOcrChange, ocrBusy, resumeOcr, hasPlate } from '../lib/ocr.js?v=202612021651';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612021713';
+import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612021713';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -140,7 +141,7 @@ export async function render(main, { projectId, floor }) {
     return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place, floor: f }; draw(); } },
       imgFor(ph.thumb || ph.blob, { class: 'ph', alt: '' }),
       ph.strokes?.length > 0 && el('span', { class: 'thumb-badge', title: '書き込みあり' }, icon('pen', 16)), // 一覧の小さい画像には線は入らないので印を出す
-      ph.ocr?.state === 'run' && el('span', { class: 'thumb-ocr run' }, '型番を読み取り中'),
+      ocrLabel(ph) && el('span', { class: 'thumb-ocr run', 'data-ocr': ph.id }, ocrLabel(ph)), // 待機中・読み取り中 n%
       hasPlate(ph) && el('span', { class: 'thumb-ocr' }, '銘板'),
       el('span', { class: 'thumb-memo' }, ph.memo || 'メモなし'));
   }
@@ -190,8 +191,7 @@ export async function render(main, { projectId, floor }) {
       !isPlan && el('div', { class: 'memo-bar' },
         icon('memo'), memo,
         el('button', { class: 'primary', onclick: async () => { v.photo.memo = memo.value.trim(); if (await trySave(saveProject(p))) toast('メモを保存しました'); } }, '保存'),
-        el('button', { title: 'この写真の銘板の型番を読み取る（右のメニューの「型番」に候補が出る）', disabled: v.photo.ocr?.state === 'run',
-          onclick: () => { readAgain = v.photo; scanPhoto(p, v.photo); toast('型番を読み取っています。右のメニューの「型番」に候補が出ます'); } }, icon('fixture', 18), '型番を読む'),
+        readBtn(v.photo),
         el('button', { class: 'icon-btn danger', 'aria-label': 'この写真を削除', title: 'この写真を削除', onclick: () => deletePhoto(v) }, icon('trash'))));
   }
 
@@ -342,7 +342,18 @@ export async function render(main, { projectId, floor }) {
   // ---------------- 型番（銘板の写真から読み取った候補 → 選んで登録） ----------------
   const modelBox = el('div', { class: 'menu-sec model-sec' });
   const drafts = new Map(); // 写真 → 入力中の型番（描き直しても消えないように）
-  let readAgain = null;     // 「型番を読む」を押した写真（終わったら結果を知らせる）
+  const asked = new Set();  // 「型番を読む」を押した写真（終わったら結果を知らせる）
+
+  // 「型番を読む」ボタン（写真を大きく出したとき）。待機中・読み取り中は押せず、状態と % を出す
+  function readBtn(ph) {
+    const label = ocrLabel(ph);
+    return el('button', { class: 'read-btn', 'data-ocr': label ? ph.id : null, disabled: !!label,
+      title: 'この写真の銘板の型番を読み取る（右のメニューの「型番」に候補が出る）',
+      onclick: () => {
+        asked.add(ph); scanPhoto(p, ph);
+        toast(ocrBusy() > 1 ? `型番読み取り待機中です（前に ${ocrBusy() - 1}枚）。終わると右のメニューの「型番」に候補が出ます` : '型番を読み取っています。終わると右のメニューの「型番」に候補が出ます');
+      } }, label || [icon('fixture', 18), '型番を読む']);
+  }
   const allPhotos = () => floors.flatMap((f) => (p.survey[f]?.places || []).flatMap((pl) => pl.photos.map((ph) => ({ ph, floor: f, place: pl.name }))));
 
   function paintModels() {
@@ -350,11 +361,16 @@ export async function render(main, { projectId, floor }) {
     const busy = ocrBusy();
     const pending = allPhotos().filter((x) => hasPlate(x.ph) && !x.ph.ocr.handled)
       .sort((a, b) => (b.ph.addedAt || '').localeCompare(a.ph.addedAt || ''));
+    // 待機中・読み取り中の写真（押した順）
+    const reading = allPhotos().filter((x) => ocrLabel(x.ph)).sort((a, b) => (a.ph.ocr.state === 'run' ? -1 : 0) - (b.ph.ocr.state === 'run' ? -1 : 0));
     modelBox.replaceChildren(...[
       el('h4', {}, icon('fixture', 18), '型番',
-        el('small', {}, busy ? `読み取り中（残り ${busy}枚）` : `登録 ${models.length}件`)),
+        el('small', {}, busy ? `読み取り ${busy}枚` : `登録 ${models.length}件`)),
+      reading.length > 0 && el('ul', { class: 'model-list reading' }, reading.map(({ ph, floor: f, place }) => el('li', {},
+        imgFor(ph.thumb || ph.blob, { class: 'model-img', alt: '' }),
+        el('span', { class: 'grow model-text' }, el('b', { 'data-ocr': ph.id }, ocrLabel(ph)), el('small', {}, `${f}・${place}`))))),
       pending.map(pendingCard),
-      !pending.length && el('p', { class: 'sub' }, busy ? '写真の銘板を読み取っています…' : '銘板を撮ると、ここに型番の候補が出ます'),
+      !pending.length && !busy && el('p', { class: 'sub' }, '銘板の写真を大きく出して「型番を読む」を押すと、ここに型番の候補が出ます'),
       models.length > 0 && el('ul', { class: 'model-list' }, models.map((m) => el('li', {},
         imgFor(m.img, { class: 'model-img', alt: '' }),
         el('span', { class: 'grow model-text' }, el('b', {}, m.value), el('small', {}, `${m.floor}・${m.place}`)),
@@ -413,12 +429,21 @@ export async function render(main, { projectId, floor }) {
   // 読み取りが進んだら：型番の欄と一覧の印を描き直す（図面・写真を大きく見ているときは、拡大した位置を保つためメニューだけ）
   const stopOcr = onOcrChange(() => {
     if (!survey.isConnected) { stopOcr(); return; }
-    if (readAgain && readAgain.ocr?.state !== 'run') {
-      const o = readAgain.ocr; readAgain = null;
-      toast(o.state === 'error' ? `読み取れませんでした（${o.error}）` : o.items.length ? `型番の候補が ${o.items.length}件 見つかりました` : '型番らしい文字は見つかりませんでした');
+    for (const ph of asked) {
+      const o = ph.ocr;
+      if (o?.state !== 'done' && o?.state !== 'error') continue;
+      asked.delete(ph);
+      toast(o.state === 'error' ? `読み取れませんでした（${o.error}）` : o.items.length ? `型番の候補が ${o.items.length}件 見つかりました。右のメニューの「型番」で選んで登録してください` : '型番らしい文字は見つかりませんでした');
     }
+    // 大きく出している写真の「型番を読む」ボタン（待機中 → 読み取り中 → 終わり）
+    if (state.view?.kind === 'photo') stage.querySelector('.read-btn')?.replaceWith(readBtn(state.view.photo));
     if (menu.contains(document.activeElement)) { paintModels(); return; } // 入力中はメニューを作り直さない
     if (!state.view) draw(); else if (state.view.kind === 'photo') drawMenu();
+  });
+  // 読み取り中の % が進んだら：その写真の表示の文字だけ書き換える（画面は作り直さない）
+  const stopProgress = onOcrProgress((ph) => {
+    if (!survey.isConnected) { stopProgress(); return; }
+    survey.querySelectorAll(`[data-ocr="${CSS.escape(ph.id)}"]`).forEach((x) => { x.textContent = ocrLabel(ph); });
   });
 
   // 撮影箇所：場所・写真
@@ -549,12 +574,11 @@ export async function render(main, { projectId, floor }) {
       for (const f of files) {
         const ph = await savePhoto(p.id, f);
         place.photos.push(ph); n++; await saveProject(p);
-        scanPhoto(p, ph); // 裏で銘板の型番を読み取る（順番に 1枚ずつ）
       }
     });
     state.view = null;
     draw();
-    if (n) toast(`「${place.name}」に ${n}枚 保存しました。銘板の型番を読み取っています`);
+    if (n) toast(`「${place.name}」に ${n}枚 保存しました`);
   }
 
   resumeOcr(p); // 読み取りの途中で閉じた写真があれば、続きを読む
