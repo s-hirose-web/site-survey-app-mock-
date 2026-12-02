@@ -138,6 +138,14 @@ main.full { max-width: none; padding: 0; }
 .place-name { border: none; background: none; padding: 0 4px; font-weight: bold; font-size: 16px; min-height: 36px; }
 .on-pill { background: var(--accent); color: #fff; font-weight: bold; }
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+/* 写真の一覧：階ごとのまとまり（全部の階を上から並べる）。階の見出しはスクロールしても上に残る */
+.floor-sec { margin-bottom: 18px; }
+.floor-sec:last-child { min-height: calc(100vh - 150px); margin-bottom: 0; } /* いちばん下の階も、自動スクロールで上まで持ってこられるように */
+.floor-head { position: sticky; top: -14px; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 0 -14px 10px; padding: 8px 14px; font-size: 18px; background: #eef1f5; border-bottom: 1px solid var(--line); }
+.floor-sec.current .floor-head { background: #e3edff; border-bottom-color: var(--accent); }
+.floor-head small { color: var(--sub); font-weight: normal; font-size: 14px; }
+.floor-name { font-weight: bold; min-width: 3em; }
+.floor-empty { margin: 0 4px 6px; }
 .thumb { position: relative; flex-direction: column; align-items: stretch; padding: 0; overflow: hidden; background: var(--panel); min-height: 0; gap: 0; }
 .thumb .ph { height: 112px; width: 100%; object-fit: cover; }
 .thumb-badge { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 255, 255, 0.92); color: #d62828; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }

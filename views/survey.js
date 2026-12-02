@@ -2,16 +2,18 @@
 //  左：見る場所（写真の一覧 ⇔ 写真1枚 ⇔ 図面）。図面には ●▲■× のマーク（器具の種類・色）を置ける
 //      同じ形・同じ色のマークは同じ器具：すでにあれば聞かずにその種類で置く。初めての組み合わせのときだけ種類を入れてもらう
 //  右：メニュー（階・場所・写真。図面を見ているときは 階・図面のメモ・マークの一覧）。× で閉じられる
+//      写真の一覧は全部の階を 1画面に上から並べる（スクロールで見る）。メニューの階・場所は「撮影先」
+//      メニューで階を変えると、一覧はその階のところまで自動でスクロールする
 //
 //  図面：図面登録画面で「この図面は何階か」を決めておくと、その階で「図面」を押すだけで出る
 //        図面のメモ・マークは図面に持つ（2F〜4F 共通の図面なら、どの階で見ても同じ）
 //  写真：右で選んでいる「場所」に追加される（種類は分けない）
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612011759';
-import { icon } from '../lib/icons.js?v=202612011759';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612011759';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612021535';
+import { icon } from '../lib/icons.js?v=202612021535';
+import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612021535';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612011759';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave } from '../lib/data.js?v=202612021535';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -27,16 +29,37 @@ export async function render(main, { projectId, floor }) {
   const floors = floorList(p.floors);
   if (!floors.includes(floor)) floor = floors[floors.length - 1];
   setPageTitle('現場調査', p.name);
-  const data = floorData(p, floor);
-  const plans = plansOf(p, floor);
+  // floor・data・plans は「いま撮影する階」。右のメニューで変えると入れ替わる（画面は作り直さない）
+  let data = floorData(p, floor);
+  let plans = plansOf(p, floor);
   const base = `#/p/${encodeURIComponent(p.id)}`;
   const floorUrl = (f) => `${base}/survey/${encodeURIComponent(f)}`;
 
-  // 画面の中だけの状態（階を変えると URL が変わり、作り直される）
+  // 画面の中だけの状態
   const state = {
     view: planMode && plans.length ? { kind: 'plan', index: 0 } : null,
     place: data.places[0]?.name || null,
   };
+  let scrollTarget = { floor, smooth: false }; // 写真の一覧で、次に描いたときにスクロールして見せる階
+  let gridScroll = 0;                          // 写真の一覧のスクロール位置（1枚表示から戻ったときに元の位置に）
+
+  // 撮影する階・場所を変える（URL も書き換えるが、画面は作り直さない）
+  function pickFloor(f, place) {
+    floor = f;
+    data = floorData(p, f);
+    plans = plansOf(p, f);
+    state.place = place ?? (data.places.some((x) => x.name === state.place) ? state.place : data.places[0]?.name || null);
+    history.replaceState(null, '', floorUrl(f));
+  }
+  // 右のメニューで階を変えたとき：その階の写真のところまでスクロールする
+  function setFloor(f) {
+    if (f === floor) return;
+    pickFloor(f);
+    if (state.view?.kind === 'plan') state.view = plans.length ? { kind: 'plan', index: 0 } : null;
+    else state.view = null;
+    scrollTarget = { floor: f, smooth: true };
+    draw();
+  }
 
   main.className = 'full';
   const stage = el('section', { class: 'stage' });
@@ -48,8 +71,17 @@ export async function render(main, { projectId, floor }) {
     pv?.destroy(); pv = null;
     planMode = state.view?.kind === 'plan';
     survey.classList.toggle('menu-closed', !menuOpen);
+    const old = stage.querySelector('.grid-body');
+    if (old) gridScroll = old.scrollTop;
     stage.replaceChildren(state.view ? viewer(state.view) : grid());
     drawMenu();
+    const body = stage.querySelector('.grid-body');
+    if (!body) return;
+    if (scrollTarget) {
+      const sec = body.querySelector(`[data-floor="${CSS.escape(scrollTarget.floor)}"]`);
+      if (sec) body.scrollTo({ top: body.scrollTop + sec.getBoundingClientRect().top - body.getBoundingClientRect().top, behavior: scrollTarget.smooth ? 'smooth' : 'auto' });
+      scrollTarget = null;
+    } else body.scrollTop = gridScroll;
   }
   const toggleMenu = () => { menuOpen = !menuOpen; draw(); };
   // メニューを閉じているときだけ「開く」ボタンを出す（開いているときはメニューの × で閉じる）
@@ -65,34 +97,45 @@ export async function render(main, { projectId, floor }) {
       } }, icon('plan'), '図面');
   }
 
-  // ================= 左：写真の一覧（場所ごと） =================
+  // ================= 左：写真の一覧（全部の階を上から順に。階ごと・場所ごと） =================
   function grid() {
-    const s = floorSummary(p, floor);
+    const total = floors.reduce((n, f) => n + floorSummary(p, f).photos, 0);
     const head = el('div', { class: 'stage-head' },
       el('a', { class: 'back', href: base }, icon('back', 20), '案件に戻る'),
-      el('h2', {}, `${floor} の写真`),
-      el('span', { class: 'sub' }, `${s.photos}枚`),
+      el('h2', {}, '全階の写真'),
+      el('span', { class: 'sub' }, `${total}枚`),
       el('span', { class: 'grow' }),
       viewSwitchBtn(), menuOpenBtn());
-    const body = el('div', { class: 'stage-body' },
-      data.places.length
-        ? data.places.map((pl) => el('div', { class: `place-block${pl.name === state.place ? ' current' : ''}` },
-            el('h3', {},
-              el('button', { class: 'place-name', onclick: () => { state.place = pl.name; draw(); } }, icon('place', 18), pl.name),
-              el('small', {}, `${pl.photos.length}枚`),
-              pl.name === state.place && el('span', { class: 'pill on-pill' }, '撮影先')),
-            pl.photos.length
-              ? el('div', { class: 'thumbs' }, pl.photos.map((ph) => thumb(ph, pl.name)))
-              : el('p', { class: 'sub' }, 'まだ写真がありません')))
-        : el('div', { class: 'empty' },
-            icon('camera', 40), el('br'),
-            `${floor} の写真はまだありません。`, el('br'),
-            '右のメニューで「場所」を登録して、写真を撮ってください。'));
+    const body = el('div', { class: 'stage-body grid-body' }, floors.map(floorSection));
     return el('div', { class: 'stage-inner' }, head, body);
   }
 
-  function thumb(ph, place) {
-    return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place }; draw(); } },
+  function floorSection(f) {
+    const places = p.survey[f]?.places || []; // 見るだけ（空の階のデータは作らない）
+    const isCur = f === floor;
+    return el('section', { class: `floor-sec${isCur ? ' current' : ''}`, 'data-floor': f },
+      el('h3', { class: 'floor-head' },
+        el('span', { class: 'floor-name' }, f),
+        el('small', {}, `${floorSummary(p, f).photos}枚`),
+        isCur && el('span', { class: 'pill on-pill' }, '撮影する階')),
+      places.length
+        ? places.map((pl) => {
+            const on = isCur && pl.name === state.place;
+            return el('div', { class: `place-block${on ? ' current' : ''}` },
+              el('h3', {},
+                // 場所の名前を押すと、そこを撮影先にする（階も変わるが、スクロールはしない）
+                el('button', { class: 'place-name', onclick: () => { pickFloor(f, pl.name); draw(); } }, icon('place', 18), pl.name),
+                el('small', {}, `${pl.photos.length}枚`),
+                on && el('span', { class: 'pill on-pill' }, '撮影先')),
+              pl.photos.length
+                ? el('div', { class: 'thumbs' }, pl.photos.map((ph) => thumb(ph, pl.name, f)))
+                : el('p', { class: 'sub' }, 'まだ写真がありません'));
+          })
+        : el('p', { class: 'sub floor-empty' }, isCur ? '写真はまだありません。右のメニューで「場所」を登録して、写真を撮ってください。' : '写真はまだありません'));
+  }
+
+  function thumb(ph, place, f) {
+    return el('button', { class: 'thumb', onclick: () => { state.view = { kind: 'photo', photo: ph, place, floor: f }; draw(); } },
       imgFor(ph.thumb || ph.blob, { class: 'ph', alt: '' }),
       ph.strokes?.length > 0 && el('span', { class: 'thumb-badge', title: '書き込みあり' }, icon('pen', 16)), // 一覧の小さい画像には線は入らないので印を出す
       el('span', { class: 'thumb-memo' }, ph.memo || 'メモなし'));
@@ -101,10 +144,10 @@ export async function render(main, { projectId, floor }) {
   // ================= 左：1枚を大きく表示（図面 or 写真） =================
   function viewer(v) {
     const isPlan = v.kind === 'plan';
-    const title = isPlan ? `${floor} の図面` : `${floor}・${v.place}`;
+    const title = isPlan ? `${floor} の図面` : `${v.floor}・${v.place}`;
 
-    // 前後に移る：写真なら同じ階の写真の中、図面なら同じ階の図面の中
-    const flat = data.places.flatMap((pl) => pl.photos.map((photo) => ({ photo, place: pl.name })));
+    // 前後に移る：写真なら全部の階の写真の中（一覧と同じ順）、図面ならいまの階の図面の中
+    const flat = isPlan ? [] : floors.flatMap((f) => (p.survey[f]?.places || []).flatMap((pl) => pl.photos.map((photo) => ({ photo, place: pl.name, floor: f }))));
     const idx = isPlan ? v.index : flat.findIndex((x) => x.photo === v.photo);
     const count = isPlan ? plans.length : flat.length;
     const go = (d) => {
@@ -149,7 +192,7 @@ export async function render(main, { projectId, floor }) {
     modal('写真を削除', el('p', {}, `「${v.place}」の写真を 1枚削除します。元に戻せません。`), [
       { label: 'やめる' },
       { label: '削除する', class: 'danger', onclick: async () => {
-        const pl = data.places.find((x) => x.name === v.place);
+        const pl = p.survey[v.floor].places.find((x) => x.name === v.place);
         pl.photos.splice(pl.photos.indexOf(v.photo), 1);
         state.view = null;
         draw();
@@ -246,7 +289,7 @@ export async function render(main, { projectId, floor }) {
   function drawMenu() {
     const i = floors.indexOf(floor);
     const isPlan = state.view?.kind === 'plan';
-    const floorSelect = el('select', { class: 'grow', 'aria-label': '階', onchange: (e) => { location.hash = floorUrl(e.target.value); } },
+    const floorSelect = el('select', { class: 'grow', 'aria-label': '階', onchange: (e) => setFloor(e.target.value) },
       floors.map((f) => { const n = floorSummary(p, f).photos; return el('option', { value: f, selected: f === floor }, n ? `${f}（写真 ${n}）` : f); }));
 
     menu.replaceChildren(
@@ -259,8 +302,8 @@ export async function render(main, { projectId, floor }) {
         el('h4', {}, icon('building', 18), '階'),
         el('div', { class: 'row nowrap' },
           floorSelect,
-          el('a', { class: `button icon-btn${i <= 0 ? ' disabled' : ''}`, 'aria-label': '上の階', href: i > 0 ? floorUrl(floors[i - 1]) : null }, '▲'),
-          el('a', { class: `button icon-btn${i >= floors.length - 1 ? ' disabled' : ''}`, 'aria-label': '下の階', href: i < floors.length - 1 ? floorUrl(floors[i + 1]) : null }, '▼'))),
+          el('button', { class: 'icon-btn', 'aria-label': '上の階', disabled: i <= 0, onclick: () => setFloor(floors[i - 1]) }, '▲'),
+          el('button', { class: 'icon-btn', 'aria-label': '下の階', disabled: i >= floors.length - 1, onclick: () => setFloor(floors[i + 1]) }, '▼'))),
 
       ...(isPlan ? planMenu(plans[state.view.index]) : photoMenu()),
     );
