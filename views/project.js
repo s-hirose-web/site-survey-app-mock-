@@ -2,9 +2,9 @@
 //   ヘッダーに「案件情報　案件名」。左上の「戻る」で案件一覧へ ／「現場調査をはじめる」→ 現場調査画面
 //   メニュー欄：「調査結果を出力する」→ 書き出し（写真は JPEG、階・場所・メモを中に書き込む）／「図面を登録する」→ 図面登録画面
 //   案件情報の「編集」：案件名・階数（最低階〜最上階）・特殊階を変える、案件を削除する
-import { el, modal, notYet, setPageTitle, toast } from '../lib/dom.js?v=202612031331';
-import { icon } from '../lib/icons.js?v=202612031331';
-import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf } from '../lib/data.js?v=202612031331';
+import { el, modal, notYet, setPageTitle, toast } from '../lib/dom.js?v=202612031426';
+import { icon } from '../lib/icons.js?v=202612031426';
+import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf } from '../lib/data.js?v=202612031426';
 
 const LOW_OPTIONS = [-5, -4, -3, -2, -1, 1];
 const HIGH_MAX = 60;

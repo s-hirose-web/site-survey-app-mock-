@@ -14,12 +14,12 @@
 //        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
 //  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612031331';
-import { icon } from '../lib/icons.js?v=202612031331';
-import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612031331';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612031426';
+import { icon } from '../lib/icons.js?v=202612031426';
+import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612031426';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612031331';
-import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612031331';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612031426';
+import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612031426';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -33,9 +33,17 @@ let showLabels = localStorage.getItem(LABELS_KEY) !== '0'; // 図面のマーク
 const INPUT_KEY = 'led-survey-input';
 const smallTouch = navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600;
 let inputMode = localStorage.getItem(INPUT_KEY) || (smallTouch ? 'finger' : 'pencil');
-// 図面のマーク・線の濃さ（10〜100%）。この端末で覚えておく
-const OPACITY_KEY = 'led-survey-plan-opacity';
-let planOpacity = Math.min(100, Math.max(10, Number(localStorage.getItem(OPACITY_KEY)) || 100));
+// 図面の見え方（この端末で覚えておく）：マークの濃さ・手書きの線の濃さ（10〜100%）、マークの大きさ（px）
+const clampNum = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(hi, Math.max(lo, n)) : def; };
+const PLAN_LOOK = {
+  markOpacity: { key: 'led-survey-mark-opacity', label: 'マークの濃さ', min: 10, max: 100, step: 5, def: 100, unit: '%' },
+  inkOpacity: { key: 'led-survey-ink-opacity', label: '線の濃さ', min: 10, max: 100, step: 5, def: 100, unit: '%' },
+  markSize: { key: 'led-survey-mark-size', label: 'マークの大きさ', min: 14, max: 56, step: 2, def: 28, unit: 'px' },
+};
+// 前の版の「マーク・線の濃さ」（まとめて 1つ）を引き継ぐ
+const oldOpacity = localStorage.getItem('led-survey-plan-opacity');
+const look = Object.fromEntries(Object.entries(PLAN_LOOK).map(([k, d]) =>
+  [k, clampNum(localStorage.getItem(d.key) ?? (d.unit === '%' ? oldOpacity : null), d.min, d.max, d.def)]));
 
 export async function render(main, { projectId, floor }) {
   const p = getProject(projectId);
@@ -177,13 +185,13 @@ export async function render(main, { projectId, floor }) {
     pv = createPlanCanvas({
       plan: isPlan ? planNote(plans[v.index]) : v.photo,
       getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px, finger: inputMode === 'finger' }),
-      markEl: (m) => [markSvg(m.shape, m.color, 28), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
+      markEl: (m) => [markSvg(m.shape, m.color, look.markSize), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
       onPlaceMark: (x, y) => isPlan && placeMark(plans[v.index], x, y),
       onEditMark: (m) => isPlan && editMark(plans[v.index], m),
       onChange: ({ marks } = {}) => { saveProject(p, { soon: true }); paintTools(); if (marks) drawMenu(); }, // マークが変わったら凡例も
     });
     wrap.append(pv.el, toolsBox);
-    if (isPlan) pv.setOpacity(planOpacity / 100);
+    if (isPlan) pv.setOpacity({ marks: look.markOpacity / 100, ink: look.inkOpacity / 100 });
     paintTools();
 
     // メモは打ったらそのまま保存する（少し待ってまとめて書く）
@@ -232,6 +240,11 @@ export async function render(main, { projectId, floor }) {
 
   // 書き込みの道具（図面・写真の左上に縦に並べる）。押しても作り直さない（拡大した位置のまま）
   const toolsBox = el('div', { class: 'tools' });
+  // 色：選んでいる色 1つだけ出し、押すと横にパレット（4色）を出す。選ぶか、ほかを触ると閉じる
+  let paletteOpen = false;
+  survey.addEventListener('pointerdown', (e) => {
+    if (paletteOpen && !e.target.closest('.color-pick')) { paletteOpen = false; paintTools(); }
+  }, true);
   function setTool(t) { Object.assign(tool, t); paintTools(); pv?.refreshMarks(); if (state.view?.kind === 'plan') drawMenu(); } // 凡例の「選んでいる」印も
   function paintTools() {
     const btn = (on, label, child, onclick, extra = {}) => el('button', { class: `icon-btn${on ? ' on' : ''}`, 'aria-label': label, title: label, onclick, ...extra }, child);
@@ -250,8 +263,11 @@ export async function render(main, { projectId, floor }) {
       el('hr'),
       btn(tool.mode === 'pen', 'ペン', icon('pen'), () => setTool({ mode: 'pen', shape: null })),
       btn(false, `線の太さ：${w.label}（押すと変わる）`, el('span', { class: 'width-label' }, w.label), () => setTool({ width: (tool.width + 1) % PEN_WIDTHS.length })),
-      COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, el('i', { class: 'dot', 'data-c': c.value }),
-        () => setTool({ color: c.value, mode: tool.mode === 'eraser' ? 'pen' : tool.mode }))),
+      el('div', { class: 'color-pick' },
+        btn(paletteOpen, `色：${COLORS.find((c) => c.value === tool.color)?.label || ''}（押すと色を選べる）`, el('i', { class: 'dot dot-l', 'data-c': tool.color }),
+          () => { paletteOpen = !paletteOpen; paintTools(); }),
+        paletteOpen && el('div', { class: 'palette' }, COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, el('i', { class: 'dot dot-l', 'data-c': c.value }),
+          () => { paletteOpen = false; setTool({ color: c.value, mode: tool.mode === 'eraser' ? 'pen' : tool.mode }); })))),
       el('hr'),
       state.view?.kind === 'plan' && Object.keys(MARK_SHAPES).map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
         () => {
@@ -509,21 +525,24 @@ export async function render(main, { projectId, floor }) {
               el('button', { class: 'icon-btn danger', 'aria-label': 'この凡例を消す', title: 'この凡例を消す（図面のマークも消える）', onclick: () => deleteLegend(g) }, icon('trash', 18)))))
           : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます'),
         legend.length > 0 && el('p', { class: 'sub' }, '凡例を押すと、そのマークを図面に置けます（どの階の図面でも同じ器具として数えます）'),
-        opacityRow()),
+        el('div', { class: 'look-rows' }, Object.keys(PLAN_LOOK).map(lookRow))),
     ].filter(Boolean);
   }
 
-  // マーク・手書きの線の濃さ（全部の図面で共通。この端末に覚える）
-  function opacityRow() {
-    const out = el('b', {}, `${planOpacity}%`);
+  // 図面の見え方のスライダー（マークの濃さ・線の濃さ・マークの大きさ。全部の図面で共通。この端末に覚える）
+  function lookRow(k) {
+    const d = PLAN_LOOK[k];
+    const out = el('b', {}, `${look[k]}${d.unit}`);
     return el('label', { class: 'opacity-row' },
-      el('span', {}, 'マーク・線の濃さ'),
-      el('input', { type: 'range', min: 10, max: 100, step: 5, value: planOpacity,
+      el('span', {}, d.label),
+      el('input', { type: 'range', min: d.min, max: d.max, step: d.step, value: look[k],
         oninput: (e) => {
-          planOpacity = Number(e.target.value);
-          out.textContent = `${planOpacity}%`;
-          localStorage.setItem(OPACITY_KEY, String(planOpacity));
-          if (state.view?.kind === 'plan') pv?.setOpacity(planOpacity / 100);
+          look[k] = Number(e.target.value);
+          out.textContent = `${look[k]}${d.unit}`;
+          localStorage.setItem(d.key, String(look[k]));
+          if (state.view?.kind !== 'plan') return;
+          if (k === 'markSize') pv?.refreshMarks();
+          else pv?.setOpacity({ marks: look.markOpacity / 100, ink: look.inkOpacity / 100 });
         } }),
       out);
   }
@@ -652,21 +671,19 @@ function markSvg(shape, color, size) {
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size);
   svg.classList.add('mark-svg');
   if (shape === 'cross') {
-    // ×：白いふちを下に敷いて、図面の線の上でも見えるようにする
-    const d = 'M5 5L19 19M19 5L5 19';
-    for (const [stroke, w] of [['#fff', 7], [color, 4]]) {
-      const path = document.createElementNS(NS, 'path');
-      path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', stroke);
-      path.setAttribute('stroke-width', w); path.setAttribute('stroke-linecap', 'round');
-      svg.append(path);
-    }
+    // ×（白いふちは付けない）
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', 'M5 5L19 19M19 5L5 19'); path.setAttribute('fill', 'none'); path.setAttribute('stroke', color);
+    path.setAttribute('stroke-width', 4); path.setAttribute('stroke-linecap', 'round');
+    svg.append(path);
     return svg;
   }
+  // ●▲■（白いふちは付けない）
   const s = document.createElementNS(NS, shape === 'circle' ? 'circle' : shape === 'square' ? 'rect' : 'path');
   if (shape === 'circle') { s.setAttribute('cx', 12); s.setAttribute('cy', 12); s.setAttribute('r', 9); }
   else if (shape === 'square') { s.setAttribute('x', 3.5); s.setAttribute('y', 3.5); s.setAttribute('width', 17); s.setAttribute('height', 17); s.setAttribute('rx', 1.5); }
   else s.setAttribute('d', 'M12 2.5L22 20.5H2z');
-  s.setAttribute('fill', color); s.setAttribute('stroke', '#fff'); s.setAttribute('stroke-width', 2); s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('fill', color);
   svg.append(s);
   return svg;
 }

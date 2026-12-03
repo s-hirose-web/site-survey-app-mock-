@@ -188,6 +188,14 @@ main.full { max-width: none; padding: 0; }
 .marks-layer .mark { pointer-events: none; }
 .marks-layer.clickable .mark { pointer-events: auto; cursor: pointer; }
 .width-label { font-weight: bold; font-size: 15px; }
+/* 色：選んでいる色の横にパレットを出す */
+.color-pick { position: relative; display: flex; }
+.color-pick > .icon-btn { flex: 1; }
+.dot.dot-l { width: 24px; height: 24px; }
+.palette { position: absolute; z-index: 2; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); display: flex; gap: 4px; padding: 6px;
+  background: var(--panel); border-radius: 12px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25); }
+.palette .icon-btn { border: none; min-height: 44px; }
+.palette .icon-btn.on { background: #e3ecfb; box-shadow: inset 0 0 0 2px var(--accent); }
 .input-label { font-weight: bold; font-size: 12px; color: var(--accent); }
 /* マーク・線の濃さ（右のメニューの凡例の下） */
 .opacity-row { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 8px; font-size: 14px; }
@@ -208,7 +216,13 @@ main.full { max-width: none; padding: 0; }
 /* 凡例（全階共通）：行を押すとそのマークを置く。右の鉛筆で器具の種類を変える */
 .mark-list li { display: flex; gap: 4px; }
 .mark-list li .grow { flex: 1; min-width: 0; }
-.mark-list li .icon-btn { width: auto; flex: none; }
+.mark-list li .icon-btn { width: 44px; flex: none; padding: 0; justify-content: center; }
+.mark-list li > button { min-height: 44px; padding-top: 2px; padding-bottom: 2px; }
+.mark-list li > button.grow { padding-left: 10px; padding-right: 8px; }
+.mark-list .mark-text { line-height: 1.2; }
+.look-rows { margin-top: 6px; }
+.look-rows .opacity-row { margin-top: 0; min-height: 40px; }
+.look-rows .opacity-row > span { width: 7.5em; flex: none; }
 .mark-list li.picked > button.grow { border-color: var(--accent); background: var(--accent-bg); }
 /* 型番（右のメニュー）：銘板の写真から読み取った候補 → 選んで登録 */
 .model-card { border: 2px solid var(--accent); border-radius: 10px; padding: 8px; margin-bottom: 10px; background: #fafcff; display: flex; flex-direction: column; gap: 8px; }
