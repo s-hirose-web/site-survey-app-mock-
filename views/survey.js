@@ -14,12 +14,12 @@
 //        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
 //  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612021713';
-import { icon } from '../lib/icons.js?v=202612021713';
-import { createPlanCanvas, PEN_WIDTHS } from '../lib/plan-canvas.js?v=202612021713';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612031331';
+import { icon } from '../lib/icons.js?v=202612031331';
+import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612031331';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612021713';
-import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612021713';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612031331';
+import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612031331';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -28,6 +28,14 @@ const tool = { mode: 'pen', shape: null, color: COLORS[1].value, width: 1 }; // 
 let pv = null;                                // 図面の表示と書き込み（lib\plan-canvas.js）
 const LABELS_KEY = 'led-survey-mark-labels';
 let showLabels = localStorage.getItem(LABELS_KEY) !== '0'; // 図面のマークの横に器具の種類を出すか（この端末で覚えておく）
+// 書き込みの入力：'pencil'＝Apple Pencil で書く（指は動かす・拡大）／'finger'＝指で書く（2本指で動かす・拡大）。この端末で覚えておく
+//   初めては、画面の小さいタッチの端末（iPhone）なら指、それ以外は Apple Pencil
+const INPUT_KEY = 'led-survey-input';
+const smallTouch = navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600;
+let inputMode = localStorage.getItem(INPUT_KEY) || (smallTouch ? 'finger' : 'pencil');
+// 図面のマーク・線の濃さ（10〜100%）。この端末で覚えておく
+const OPACITY_KEY = 'led-survey-plan-opacity';
+let planOpacity = Math.min(100, Math.max(10, Number(localStorage.getItem(OPACITY_KEY)) || 100));
 
 export async function render(main, { projectId, floor }) {
   const p = getProject(projectId);
@@ -92,6 +100,11 @@ export async function render(main, { projectId, floor }) {
   const toggleMenu = () => { menuOpen = !menuOpen; draw(); };
   // メニューを閉じているときだけ「開く」ボタンを出す（開いているときはメニューの × で閉じる）
   const menuOpenBtn = () => !menuOpen && el('button', { class: 'icon-btn', 'aria-label': 'メニューを開く', title: 'メニューを開く', onclick: toggleMenu }, icon('menu'));
+  // 案件情報へ戻る（図面・写真の切り替えボタンと同じ見た目）
+  const backBtn = () => el('a', { class: 'button switch-btn', href: base }, icon('back', 20), '戻る');
+  // 見出しの行：左・中央（題名）・右。題名はいつも真ん中に出す
+  const stageHead = (left, title, right) => el('div', { class: 'stage-head three' },
+    el('div', { class: 'head-side' }, left), el('h2', { class: 'head-title' }, title), el('div', { class: 'head-side right' }, right));
 
   // 図面 ⇔ 写真 の切り替え
   function viewSwitchBtn() {
@@ -103,12 +116,7 @@ export async function render(main, { projectId, floor }) {
   // ================= 左：写真の一覧（全部の階を上から順に。階ごと・場所ごと） =================
   function grid() {
     const total = floors.reduce((n, f) => n + floorSummary(p, f).photos, 0);
-    const head = el('div', { class: 'stage-head' },
-      el('a', { class: 'back', href: base }, icon('back', 20), '案件に戻る'),
-      el('h2', {}, '全階の写真'),
-      el('span', { class: 'sub' }, `${total}枚`),
-      el('span', { class: 'grow' }),
-      viewSwitchBtn(), menuOpenBtn());
+    const head = stageHead([backBtn()], ['全階の写真', el('small', {}, ` ${total}枚`)], [viewSwitchBtn(), menuOpenBtn()]);
     const body = el('div', { class: 'stage-body grid-body' }, floors.map(floorSection));
     return el('div', { class: 'stage-inner' }, head, body);
   }
@@ -168,29 +176,31 @@ export async function render(main, { projectId, floor }) {
     if (!isPlan && tool.mode === 'mark') Object.assign(tool, { mode: 'pen', shape: null });
     pv = createPlanCanvas({
       plan: isPlan ? planNote(plans[v.index]) : v.photo,
-      getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px }),
+      getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px, finger: inputMode === 'finger' }),
       markEl: (m) => [markSvg(m.shape, m.color, 28), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
       onPlaceMark: (x, y) => isPlan && placeMark(plans[v.index], x, y),
       onEditMark: (m) => isPlan && editMark(plans[v.index], m),
       onChange: ({ marks } = {}) => { saveProject(p, { soon: true }); paintTools(); if (marks) drawMenu(); }, // マークが変わったら凡例も
     });
     wrap.append(pv.el, toolsBox);
+    if (isPlan) pv.setOpacity(planOpacity / 100);
     paintTools();
 
-    const memo = !isPlan && el('textarea', { rows: 2, placeholder: 'テキストのメモ（例：ダウンライト 4台、1台点灯不良）' }, v.photo.memo);
+    // メモは打ったらそのまま保存する（少し待ってまとめて書く）
+    const memo = !isPlan && el('textarea', { rows: 2, placeholder: 'テキストのメモ（例：ダウンライト 4台、1台点灯不良）。打ったら自動で保存します',
+      oninput: () => { v.photo.memo = memo.value; saveProject(p, { soon: true }); },
+      onblur: () => { const t = memo.value.trim(); if (t !== v.photo.memo) { v.photo.memo = t; saveProject(p, { soon: true }); } } }, v.photo.memo);
     return el('div', { class: 'viewer' },
-      el('div', { class: 'stage-head' },
-        !isPlan && el('button', { onclick: () => { state.view = null; draw(); } }, icon('back', 20), '一覧'),
-        el('h2', {}, title),
-        count > 1 && el('button', { class: 'icon-btn', 'aria-label': `前の${what}`, disabled: idx <= 0, onclick: () => go(-1) }, icon('back')),
-        count > 1 && el('span', { class: 'sub' }, `${idx + 1} / ${count}`),
-        count > 1 && el('button', { class: 'icon-btn', 'aria-label': `次の${what}`, disabled: idx >= count - 1, onclick: () => go(1) }, icon('next')),
-        el('span', { class: 'grow' }),
-        viewSwitchBtn(), menuOpenBtn()),
+      stageHead(
+        [isPlan ? backBtn() : el('button', { class: 'switch-btn', onclick: () => { state.view = null; draw(); } }, icon('back', 20), '一覧'),
+          count > 1 && el('button', { class: 'icon-btn', 'aria-label': `前の${what}`, disabled: idx <= 0, onclick: () => go(-1) }, icon('back')),
+          count > 1 && el('span', { class: 'sub' }, `${idx + 1} / ${count}`),
+          count > 1 && el('button', { class: 'icon-btn', 'aria-label': `次の${what}`, disabled: idx >= count - 1, onclick: () => go(1) }, icon('next'))],
+        title,
+        [viewSwitchBtn(), menuOpenBtn()]),
       wrap,
       !isPlan && el('div', { class: 'memo-bar' },
         icon('memo'), memo,
-        el('button', { class: 'primary', onclick: async () => { v.photo.memo = memo.value.trim(); if (await trySave(saveProject(p))) toast('メモを保存しました'); } }, '保存'),
         readBtn(v.photo),
         el('button', { class: 'icon-btn danger', 'aria-label': 'この写真を削除', title: 'この写真を削除', onclick: () => deletePhoto(v) }, icon('trash'))));
   }
@@ -198,10 +208,7 @@ export async function render(main, { projectId, floor }) {
   // 図面のない階で図面の画面を出したとき
   function noPlan() {
     return el('div', { class: 'viewer' },
-      el('div', { class: 'stage-head' },
-        el('h2', {}, `${floor} の図面`),
-        el('span', { class: 'grow' }),
-        viewSwitchBtn(), menuOpenBtn()),
+      stageHead([backBtn()], `${floor} の図面`, [viewSwitchBtn(), menuOpenBtn()]),
       el('div', { class: 'empty' },
         icon('plan', 40), el('br'),
         `${floor} の図面が登録されていません。`, el('br'),
@@ -229,7 +236,18 @@ export async function render(main, { projectId, floor }) {
   function paintTools() {
     const btn = (on, label, child, onclick, extra = {}) => el('button', { class: `icon-btn${on ? ' on' : ''}`, 'aria-label': label, title: label, onclick, ...extra }, child);
     const w = PEN_WIDTHS[tool.width];
+    const finger = inputMode === 'finger';
     toolsBox.replaceChildren(...[
+      // 入力の切り替え：Apple Pencil で書く ⇔ 指で書く（押すたびに変わる）
+      btn(false, finger ? '入力：指で書く（2本指で動かす・拡大縮小）。押すと Apple Pencil に切り替え' : '入力：Apple Pencil で書く（指は動かす・拡大縮小）。押すと指で書くに切り替え',
+        el('span', { class: 'input-label' }, finger ? '指' : 'Pencil'),
+        () => {
+          inputMode = finger ? 'pencil' : 'finger';
+          localStorage.setItem(INPUT_KEY, inputMode);
+          paintTools();
+          toast(inputMode === 'finger' ? '指で書きます（2本指で動かす・拡大縮小）' : 'Apple Pencil で書きます（指は動かす・拡大縮小）');
+        }),
+      el('hr'),
       btn(tool.mode === 'pen', 'ペン', icon('pen'), () => setTool({ mode: 'pen', shape: null })),
       btn(false, `線の太さ：${w.label}（押すと変わる）`, el('span', { class: 'width-label' }, w.label), () => setTool({ width: (tool.width + 1) % PEN_WIDTHS.length })),
       COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, el('i', { class: 'dot', 'data-c': c.value }),
@@ -485,12 +503,54 @@ export async function render(main, { projectId, floor }) {
           ? el('ul', { class: 'mark-list' }, legend.map((g) => el('li', { class: onTool(g) ? 'picked' : '' },
               el('button', { class: 'grow', title: 'このマークを置く', onclick: () => pickLegend(g) },
                 markSvg(g.shape, g.color, 22),
-                el('span', { class: 'mark-text grow' }, el('b', {}, g.kind || '（種類未入力）')),
-                el('span', { class: 'sub' }, note ? `この図面 ${here(g)}／全 ${g.count}` : `全 ${g.count}個`)),
-              el('button', { class: 'icon-btn', 'aria-label': '器具の種類を変える', title: '器具の種類を変える', onclick: () => editKind(g) }, icon('edit', 18)))))
+                el('span', { class: 'mark-text grow stack' }, el('b', {}, g.kind || '（種類未入力）'),
+                  el('small', { class: 'sub' }, note ? `この図面 ${here(g)}／全 ${g.count}` : `全 ${g.count}個`))),
+              el('button', { class: 'icon-btn', 'aria-label': '器具の種類を変える', title: '器具の種類を変える', onclick: () => editKind(g) }, icon('edit', 18)),
+              el('button', { class: 'icon-btn danger', 'aria-label': 'この凡例を消す', title: 'この凡例を消す（図面のマークも消える）', onclick: () => deleteLegend(g) }, icon('trash', 18)))))
           : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます'),
-        legend.length > 0 && el('p', { class: 'sub' }, '凡例を押すと、そのマークを図面に置けます（どの階の図面でも同じ器具として数えます）')),
+        legend.length > 0 && el('p', { class: 'sub' }, '凡例を押すと、そのマークを図面に置けます（どの階の図面でも同じ器具として数えます）'),
+        opacityRow()),
     ].filter(Boolean);
+  }
+
+  // マーク・手書きの線の濃さ（全部の図面で共通。この端末に覚える）
+  function opacityRow() {
+    const out = el('b', {}, `${planOpacity}%`);
+    return el('label', { class: 'opacity-row' },
+      el('span', {}, 'マーク・線の濃さ'),
+      el('input', { type: 'range', min: 10, max: 100, step: 5, value: planOpacity,
+        oninput: (e) => {
+          planOpacity = Number(e.target.value);
+          out.textContent = `${planOpacity}%`;
+          localStorage.setItem(OPACITY_KEY, String(planOpacity));
+          if (state.view?.kind === 'plan') pv?.setOpacity(planOpacity / 100);
+        } }),
+      out);
+  }
+
+  // 凡例のごみ箱：その形・色のマークを、全部の階の図面から消す
+  function deleteLegend(g) {
+    const name = g.kind || `${MARK_SHAPES[g.shape]}（種類未入力）`;
+    modal('凡例を消す', [
+      el('p', { class: 'legend-del' }, markSvg(g.shape, g.color, 22), el('b', {}, name)),
+      el('p', {}, `この凡例を消すと、図面に置いたこのマーク ${g.count}個 も、全部の階の図面から消えます。`),
+      el('p', { class: 'warn' }, '元に戻せません。'),
+    ], [
+      { label: 'やめる' },
+      { label: '消す', class: 'danger', onclick: () => {
+        for (const pl of p.plans) {
+          if (!pl.marks) continue;
+          const keep = pl.marks.filter((m) => !(m.shape === g.shape && m.color === g.color));
+          pl.marks.splice(0, pl.marks.length, ...keep);
+        }
+        forgetHistory();
+        if (tool.mode === 'mark' && tool.shape === g.shape && tool.color === g.color) setTool({ mode: 'pen', shape: null });
+        refreshPlan();
+        drawMenu();
+        trySave(saveProject(p));
+        toast(`「${name}」の凡例とマークを消しました`);
+      } },
+    ]);
   }
 
   // 凡例を押したとき：そのマーク（形・色）を置く道具にする

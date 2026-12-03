@@ -2,9 +2,9 @@
 //   「図面を登録」→ iPad が「写真を撮る／写真ライブラリ／ファイル」を聞いてくる（複数枚可）
 //   一覧の図面を押す → 階を選ぶ窓
 // 図面の画像はこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, toast } from '../lib/dom.js?v=202612021713';
-import { icon } from '../lib/icons.js?v=202612021713';
-import { getProject, floorList, newId, putBlob, deleteBlobs, imgFor, saveProject, trySave } from '../lib/data.js?v=202612021713';
+import { el, modal, pickImages, toast } from '../lib/dom.js?v=202612031331';
+import { icon } from '../lib/icons.js?v=202612031331';
+import { getProject, floorList, newId, putBlob, deleteBlobs, imgFor, saveProject, trySave } from '../lib/data.js?v=202612031331';
 
 export async function render(main, { projectId }) {
   const p = getProject(projectId);

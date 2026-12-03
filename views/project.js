@@ -1,10 +1,14 @@
 // 案件情報：登録した情報と、現場調査で集めた情報（階ごと）を見る
-//   「図面登録」→ 図面登録画面 ／「現場調査をはじめる」→ 現場調査画面
-//   「調査結果を出力する」→ 書き出し（写真は JPEG、階・場所・メモを中に書き込む）
-//   右上の「案件一覧」で一覧に戻る
-import { el, modal, notYet, toast } from '../lib/dom.js?v=202612021713';
-import { icon } from '../lib/icons.js?v=202612021713';
-import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave } from '../lib/data.js?v=202612021713';
+//   ヘッダーに「案件情報　案件名」。左上の「戻る」で案件一覧へ ／「現場調査をはじめる」→ 現場調査画面
+//   メニュー欄：「調査結果を出力する」→ 書き出し（写真は JPEG、階・場所・メモを中に書き込む）／「図面を登録する」→ 図面登録画面
+//   案件情報の「編集」：案件名・階数（最低階〜最上階）・特殊階を変える、案件を削除する
+import { el, modal, notYet, setPageTitle, toast } from '../lib/dom.js?v=202612031331';
+import { icon } from '../lib/icons.js?v=202612031331';
+import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf } from '../lib/data.js?v=202612031331';
+
+const LOW_OPTIONS = [-5, -4, -3, -2, -1, 1];
+const HIGH_MAX = 60;
+const QUICK_EXTRA = ['R', 'PH', 'RF', 'M2F'];
 
 export async function render(main, { projectId }) {
   const p = getProject(projectId);
@@ -17,14 +21,13 @@ export async function render(main, { projectId }) {
   // 続きから：最後に写真がある階、なければいちばん下の階
   const resume = [...sums].reverse().find((s) => s.photos > 0)?.floor || floors[floors.length - 1];
   const unassigned = p.plans.filter((x) => !x.floors.length).length;
+  setPageTitle('案件情報', p.name);
 
   main.append(
     el('div', { class: 'page-head' },
-      el('h2', { class: 'grow' }, p.name),
-      el('a', { class: 'button', href: `${base}/plans` }, icon('plan'), '図面登録'),
-      el('button', { onclick: () => exportDialog(p) }, icon('export'), '調査結果を出力する'),
-      el('a', { class: 'button primary', href: surveyUrl(resume) }, icon('play'), '現場調査をはじめる'),
-      el('a', { class: 'button', href: '#/' }, icon('projects'), '案件一覧')),
+      el('a', { class: 'button switch-btn', href: '#/' }, icon('back', 20), '戻る'),
+      el('span', { class: 'grow' }),
+      el('a', { class: 'button primary', href: surveyUrl(resume) }, icon('play'), '現場調査をはじめる')),
 
     el('div', { class: 'cols' },
       el('section', { class: 'panel' },
@@ -36,12 +39,12 @@ export async function render(main, { projectId }) {
           el('dt', {}, '登録日'), el('dd', {}, dateOf(p.createdAt)),
           el('dt', {}, '更新日'), el('dd', {}, dateOf(p.updatedAt)))),
       el('section', { class: 'panel' },
-        el('h3', {}, '調査の状況'),
-        el('div', { class: 'stats' },
-          stat('調査済みの階', `${sums.filter((s) => s.photos > 0).length} / ${floors.length}`),
-          stat('図面', `${p.plans.length} 枚`, unassigned ? `うち階が未設定 ${unassigned} 枚` : ''),
-          stat('写真', `${total('photos')} 枚`),
-          stat('メモ付きの写真', `${total('memos')} 枚`)))),
+        el('h3', {}, 'メニュー'),
+        el('div', { class: 'menu-btns' },
+          el('button', { onclick: () => exportDialog(p) }, icon('export'), '調査結果を出力する',
+            el('small', {}, `写真 ${total('photos')}枚`)),
+          el('a', { class: 'button', href: `${base}/plans` }, icon('plan'), '図面を登録する',
+            el('small', { class: unassigned ? 'warn' : '' }, `${p.plans.length}枚登録済み${unassigned ? `（階が未設定 ${unassigned}枚）` : ''}`))))),
 
     el('section', { class: 'panel' },
       el('h3', {}, '階ごとの調査結果'),
@@ -57,29 +60,106 @@ export async function render(main, { projectId }) {
   );
 }
 
-const stat = (label, value, note) => el('div', { class: 'stat' }, el('small', {}, label), el('b', {}, value), note && el('small', { class: 'warn' }, note));
-
-// 案件情報の編集：今は案件名の変更と、案件の削除（階数の変更はあとで）
+// 案件情報の編集：案件名・階数・特殊階の変更と、案件の削除
 function editProject(p) {
   const name = el('input', { type: 'text', maxlength: 100, autocomplete: 'off' });
   name.value = p.name;
+  const lows = LOW_OPTIONS.includes(p.floors.low) ? LOW_OPTIONS : [...LOW_OPTIONS, p.floors.low].sort((a, b) => a - b);
+  const low = el('select', {}, lows.map((n) => el('option', { value: n, selected: n === p.floors.low }, floorLabel(n))));
+  const high = el('select', {}, Array.from({ length: Math.max(HIGH_MAX, p.floors.high) }, (_, i) => i + 1)
+    .map((n) => el('option', { value: n, selected: n === p.floors.high }, floorLabel(n))));
+  const extra = [...p.floors.extra];
+  const extraInput = el('input', { type: 'text', placeholder: '例：R、PH', maxlength: 10, autocomplete: 'off' });
+  const extraChips = el('div', { class: 'chips' });
+  const preview = el('div', { class: 'chips' });
   const err = el('p', { class: 'err' });
+  const floors = () => ({ low: Number(low.value), high: Number(high.value), extra: [...extra] });
+  const before = new Set(floorList(p.floors));
+  function refresh() {
+    extraChips.replaceChildren(...(extra.length
+      ? extra.map((x, i) => el('span', { class: 'chip' }, x,
+          el('button', { class: 'chip-x', 'aria-label': `${x} を外す`, onclick: () => { extra.splice(i, 1); refresh(); } }, icon('close', 16))))
+      : [el('span', { class: 'sub' }, 'なし')]));
+    const f = floors();
+    preview.replaceChildren(...(f.low > f.high
+      ? [el('span', { class: 'err' }, '最低階が最上階より上になっています')]
+      : floorList(f).map((x) => el('span', { class: `chip ghost${before.has(x) ? '' : ' new'}` }, x))));
+  }
+  function addExtra(v) {
+    v = String(v).trim();
+    if (!v) return;
+    if (extra.includes(v) || floorList({ ...floors(), extra: [] }).includes(v)) return toast(`${v} はもうあります`);
+    extra.push(v); extraInput.value = ''; refresh();
+  }
+  low.addEventListener('change', refresh);
+  high.addEventListener('change', refresh);
+  extraInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(extraInput.value); } });
+  refresh();
+
   modal('案件情報の編集',
     el('div', {},
       el('label', { class: 'field' }, el('span', { class: 'label' }, '案件名'), name),
-      el('p', { class: 'sub' }, '階数・特殊階の変更はまだできません'),
+      el('div', { class: 'field' },
+        el('span', { class: 'label' }, '階数'),
+        el('div', { class: 'row' },
+          el('label', { class: 'inline' }, '最低階', low),
+          el('span', { class: 'sub' }, '〜'),
+          el('label', { class: 'inline' }, '最上階', high))),
+      el('div', { class: 'field' },
+        el('span', { class: 'label' }, '特殊階'),
+        extraChips,
+        el('div', { class: 'row' }, QUICK_EXTRA.map((x) => el('button', { onclick: () => addExtra(x) }, icon('plus', 18), x))),
+        el('div', { class: 'row nowrap' },
+          el('span', { class: 'grow' }, extraInput),
+          el('button', { onclick: () => addExtra(extraInput.value) }, icon('plus', 18), '追加')),
+        el('small', { class: 'sub' }, '最上階の上に、追加した順に積み上げます（例：R → PH）')),
+      el('div', { class: 'field' }, el('span', { class: 'label' }, '階（上から）'), preview),
       err),
     [
       { label: 'この案件を削除', class: 'danger push-left', onclick: () => confirmDelete(p) },
       { label: 'やめる' },
       { label: '保存', class: 'primary', onclick: () => {
         const v = name.value.trim();
+        const f = floors();
         if (!v) { err.textContent = '案件名を入れてください'; return false; }
-        p.name = v;
-        trySave(saveProject(p)).then((ok) => { if (ok) dispatchEvent(new HashChangeEvent('hashchange')); });
+        if (f.low > f.high) { err.textContent = '階数を見直してください'; return false; }
+        // なくなる階に調査の中身（場所・写真）があれば、消してよいか聞く
+        const after = new Set(floorList(f));
+        const gone = [...before].filter((x) => !after.has(x));
+        const lost = gone.map((x) => ({ floor: x, ...floorSummary(p, x) })).filter((s) => s.places || s.photos);
+        const apply = () => {
+          p.name = v;
+          p.floors = f;
+          const blobs = dropFloors(p, gone);
+          const used = new Set(modelsOf(p).map((m) => m.img));
+          trySave(async () => { await saveProject(p); await deleteBlobs(...blobs.filter((id) => !used.has(id))); })
+            .then((ok) => { if (ok) { if (gone.length) toast(`${gone.join('・')} を外しました`); dispatchEvent(new HashChangeEvent('hashchange')); } });
+        };
+        if (!lost.length) { apply(); return; }
+        modal('階を外す', el('div', {},
+          el('p', {}, '次の階を外すと、その階の調査の中身も消えます。'),
+          el('ul', {}, lost.map((s) => el('li', {}, `${s.floor}：場所 ${s.places}か所・写真 ${s.photos}枚`))),
+          el('p', { class: 'sub' }, 'その階に付けていた図面は消えません（階が未設定になります）。'),
+          el('p', { class: 'warn' }, '元に戻せません。')), [
+          { label: 'やめる' },
+          { label: '外して保存', class: 'danger', onclick: () => { apply(); closeEdit(); } },
+        ]);
+        return false; // 編集の窓は、外すと決めたときに閉じる
       } },
     ]);
+  const closeEdit = () => document.querySelectorAll('.modal-back').forEach((b) => b.remove());
   setTimeout(() => name.focus(), 50);
+}
+
+// 外した階の調査の中身を消し、図面からその階を外す。消す画像の ID を返す
+function dropFloors(p, gone) {
+  const blobs = [];
+  for (const f of gone) {
+    for (const pl of p.survey[f]?.places || []) for (const ph of pl.photos) blobs.push(ph.blob, ph.thumb);
+    delete p.survey[f];
+  }
+  for (const plan of p.plans) plan.floors = plan.floors.filter((x) => !gone.includes(x));
+  return blobs.filter(Boolean);
 }
 
 function confirmDelete(p) {
