@@ -1,10 +1,13 @@
 // 案件情報：登録した情報と、現場調査で集めた情報（階ごと）を見る
 //   ヘッダーに「案件情報　案件名」。左上の「戻る」で案件一覧へ ／「現場調査をはじめる」→ 現場調査画面
 //   メニュー欄：「調査結果を出力する」→ 書き出し（写真は JPEG、階・場所・メモを中に書き込む）／「図面を登録する」→ 図面登録画面
+//   建物全体の調査結果・階ごとの調査結果：器具ごとの台数（図面のマークの数。何階か共通の図面は階ごとに数える）
 //   案件情報の「編集」：案件名・階数（最低階〜最上階）・特殊階を変える、案件を削除する
-import { el, modal, notYet, setPageTitle, toast } from '../lib/dom.js?v=202612031426';
-import { icon } from '../lib/icons.js?v=202612031426';
-import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf } from '../lib/data.js?v=202612031426';
+import { el, modal, notYet, setPageTitle, toast } from '../lib/dom.js?v=202612031730';
+import { icon } from '../lib/icons.js?v=202612031730';
+import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf,
+  plansOf, planNote, allMarks, kindOf, marksOnFloor } from '../lib/data.js?v=202612031730';
+import { markSvg } from '../lib/mark-svg.js?v=202612031730';
 
 const LOW_OPTIONS = [-5, -4, -3, -2, -1, 1];
 const HIGH_MAX = 60;
@@ -22,6 +25,25 @@ export async function render(main, { projectId }) {
   const resume = [...sums].reverse().find((s) => s.photos > 0)?.floor || floors[floors.length - 1];
   const unassigned = p.plans.filter((x) => !x.floors.length).length;
   setPageTitle('案件情報', p.name);
+  // 器具の台数：階ごと（その階の図面のマーク）と建物全体（階ごとの合計）
+  const allOrder = countFixtures(p, allMarks(p)).map((r) => `${r.shape}|${r.color}`);
+  const sortRows = (rows) => rows.sort((a, b) => allOrder.indexOf(`${a.shape}|${a.color}`) - allOrder.indexOf(`${b.shape}|${b.color}`));
+  const perFloor = floors.map((f) => {
+    const rows = sortRows(countFixtures(p, marksOnFloor(p, f)));
+    return { floor: f, plans: plansOf(p, f).length, rows, total: rows.reduce((a, r) => a + r.count, 0) };
+  });
+  const building = (() => {
+    const map = new Map();
+    for (const s of perFloor) for (const r of s.rows) {
+      const k = `${r.shape}|${r.color}`;
+      if (!map.has(k)) map.set(k, { ...r, count: 0 });
+      map.get(k).count += r.count;
+    }
+    const rows = sortRows([...map.values()]);
+    return { rows, total: rows.reduce((a, r) => a + r.count, 0) };
+  })();
+  const shared = p.plans.some((pl) => pl.floors.length > 1 && planNote(pl).marks.length);
+  const unassignedMarks = p.plans.filter((pl) => !pl.floors.length).reduce((a, pl) => a + planNote(pl).marks.length, 0);
 
   main.append(
     el('div', { class: 'page-head' },
@@ -46,19 +68,40 @@ export async function render(main, { projectId }) {
           el('a', { class: 'button', href: `${base}/plans` }, icon('plan'), '図面を登録する',
             el('small', { class: unassigned ? 'warn' : '' }, `${p.plans.length}枚登録済み${unassigned ? `（階が未設定 ${unassigned}枚）` : ''}`))))),
 
+    // 器具の台数は図面のマークの数で数える（同じ形・同じ色＝同じ器具）
+    el('section', { class: 'panel' },
+      el('h3', {}, '建物全体の調査結果', el('small', { class: 'sub' }, `　全 ${building.total}台`)),
+      fixtureList(building.rows, '図面にマークがまだありません'),
+      shared && el('p', { class: 'sub' }, '何階か共通の図面（例：2F〜4F）のマークは、その階ごとに数えて足しています（「この階だけ」のマークはその階だけ、外したマークはその階では数えない）'),
+      unassignedMarks > 0 && el('p', { class: 'warn' }, `階が未設定の図面のマーク ${unassignedMarks}個は数えていません（図面登録で階を選んでください）`)),
+
     el('section', { class: 'panel' },
       el('h3', {}, '階ごとの調査結果'),
-      el('table', { class: 'table' },
-        el('thead', {}, el('tr', {}, ['階', '図面', '場所', '写真', 'メモ', ''].map((h) => el('th', {}, h)))),
-        el('tbody', {}, sums.map((s) => el('tr', { class: s.photos ? '' : 'dim' },
+      el('table', { class: 'table floor-fixtures' },
+        el('thead', {}, el('tr', {}, ['階', '器具の台数', ''].map((h) => el('th', {}, h)))),
+        el('tbody', {}, perFloor.map((s) => el('tr', { class: s.total ? '' : 'dim' },
           el('th', {}, s.floor),
-          el('td', {}, s.plans ? el('span', { class: 'pill ok' }, 'あり') : el('span', { class: 'pill' }, 'なし')),
-          el('td', {}, s.places || '－'),
-          el('td', {}, s.photos || '－'),
-          el('td', {}, s.memos || '－'),
+          el('td', {}, s.plans ? fixtureList(s.rows, 'マークなし') : el('span', { class: 'sub' }, '図面なし')),
           el('td', { class: 'right' }, el('a', { class: 'button small', href: surveyUrl(s.floor) }, 'この階を調査', icon('next', 16)))))))),
   );
 }
+
+// マークを器具ごとにまとめる：[{ shape, color, kind, count }]（凡例と同じ順）
+function countFixtures(p, marks) {
+  const map = new Map();
+  for (const m of marks) {
+    const k = `${m.shape}|${m.color}`;
+    if (!map.has(k)) map.set(k, { shape: m.shape, color: m.color, kind: kindOf(p, m.shape, m.color), count: 0 });
+    map.get(k).count++;
+  }
+  return [...map.values()];
+}
+
+// 器具と台数の並び（●ダウンライト 4台 …）
+const fixtureList = (rows, empty) => rows.length
+  ? el('ul', { class: 'fixture-list' }, rows.map((r) => el('li', {},
+      markSvg(r.shape, r.color, 18), el('span', {}, r.kind || '（種類未入力）'), el('b', {}, `${r.count}台`))))
+  : el('span', { class: 'sub' }, empty);
 
 // 案件情報の編集：案件名・階数・特殊階の変更と、案件の削除
 function editProject(p) {
@@ -158,7 +201,20 @@ function dropFloors(p, gone) {
     for (const pl of p.survey[f]?.places || []) for (const ph of pl.photos) blobs.push(ph.blob, ph.thumb);
     delete p.survey[f];
   }
-  for (const plan of p.plans) plan.floors = plan.floors.filter((x) => !gone.includes(x));
+  for (const plan of p.plans) {
+    plan.floors = plan.floors.filter((x) => !gone.includes(x));
+    // 外した階だけのマーク・線は消し、「その階でだけ外した」の印も消す
+    for (const key of ['marks', 'strokes']) {
+      if (!plan[key]) continue;
+      plan[key] = plan[key].filter((it) => !gone.includes(it.only)).map((it) => {
+        if (!it.hide?.some((x) => gone.includes(x))) return it;
+        const hide = it.hide.filter((x) => !gone.includes(x));
+        const out = { ...it, hide };
+        if (!hide.length) delete out.hide;
+        return out;
+      });
+    }
+  }
   return blobs.filter(Boolean);
 }
 

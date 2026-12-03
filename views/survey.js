@@ -14,12 +14,13 @@
 //        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
 //  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612031426';
-import { icon } from '../lib/icons.js?v=202612031426';
-import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612031426';
-import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612031426';
-import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612031426';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612031730';
+import { icon } from '../lib/icons.js?v=202612031730';
+import { markSvg, dropSvg } from '../lib/mark-svg.js?v=202612031730';
+import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612031730';
+import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind, countsOn, countInBuilding,
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612031730';
+import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612031730';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -185,9 +186,14 @@ export async function render(main, { projectId, floor }) {
     pv = createPlanCanvas({
       plan: isPlan ? planNote(plans[v.index]) : v.photo,
       getTool: () => ({ mode: tool.mode, color: tool.color, width: PEN_WIDTHS[tool.width].px, finger: inputMode === 'finger' }),
-      markEl: (m) => [markSvg(m.shape, m.color, look.markSize), showLabels && el('span', { class: 'mark-label' }, m.kind || '？')],
+      markEl: (m) => [markSvg(m.shape, m.color, look.markSize), showLabels && el('span', { class: 'mark-label' }, m.kind || '？'),
+        m.only && el('span', { class: 'mark-only' }, `${m.only}だけ`)],
       onPlaceMark: (x, y) => isPlan && placeMark(plans[v.index], x, y),
       onEditMark: (m) => isPlan && editMark(plans[v.index], m),
+      // 共通の図面：書く先が「この階だけ」のときは、この階だけに書く・この階でだけ外す
+      floor: isPlan ? floor : null,
+      getScope: () => scope,
+      onTapHidden: (m) => isPlan && restoreMark(plans[v.index], m),
       onChange: ({ marks } = {}) => { saveProject(p, { soon: true }); paintTools(); if (marks) drawMenu(); }, // マークが変わったら凡例も
     });
     wrap.append(pv.el, toolsBox);
@@ -242,6 +248,10 @@ export async function render(main, { projectId, floor }) {
   const toolsBox = el('div', { class: 'tools' });
   // 色：選んでいる色 1つだけ出し、押すと横にパレット（4色）を出す。選ぶか、ほかを触ると閉じる
   let paletteOpen = false;
+  // 書く先（何階か共通の図面のときだけ）：'all'＝共通（全部の階に反映）／'floor'＝この階だけ
+  let scope = 'all';
+  const sharedPlan = () => (state.view?.kind === 'plan' && plans[state.view.index]?.floors.length > 1 ? plans[state.view.index] : null);
+  const floorOnlyNow = () => !!sharedPlan() && scope === 'floor';
   survey.addEventListener('pointerdown', (e) => {
     if (paletteOpen && !e.target.closest('.color-pick')) { paletteOpen = false; paintTools(); }
   }, true);
@@ -260,13 +270,25 @@ export async function render(main, { projectId, floor }) {
           paintTools();
           toast(inputMode === 'finger' ? '指で書きます（2本指で動かす・拡大縮小）' : 'Apple Pencil で書きます（指は動かす・拡大縮小）');
         }),
+      // 書く先：共通 ⇔ この階だけ（何階か共通の図面のときだけ出す）
+      sharedPlan() && btn(scope === 'floor', scope === 'floor'
+        ? `書く先：${floor}だけ（置く・書く・消すは ${floor} だけ）。押すと共通に切り替え`
+        : `書く先：${sharedPlan().floors.join('・')} 共通（全部の階に反映）。押すと ${floor}だけ に切り替え`,
+        el('span', { class: 'scope-label' }, el('small', {}, '書く先'), el('b', {}, scope === 'floor' ? `${floor}だけ` : '共通')),
+        () => {
+          scope = scope === 'floor' ? 'all' : 'floor';
+          paintTools();
+          toast(scope === 'floor'
+            ? `${floor}だけに書きます（置いたマーク・線は ${floor} だけ。消しゴムは共通のものを ${floor} でだけ外す）`
+            : `共通に書きます（${sharedPlan().floors.join('・')} 全部に反映）`);
+        }),
       el('hr'),
       btn(tool.mode === 'pen', 'ペン', icon('pen'), () => setTool({ mode: 'pen', shape: null })),
       btn(false, `線の太さ：${w.label}（押すと変わる）`, el('span', { class: 'width-label' }, w.label), () => setTool({ width: (tool.width + 1) % PEN_WIDTHS.length })),
       el('div', { class: 'color-pick' },
-        btn(paletteOpen, `色：${COLORS.find((c) => c.value === tool.color)?.label || ''}（押すと色を選べる）`, el('i', { class: 'dot dot-l', 'data-c': tool.color }),
+        btn(paletteOpen, `色：${COLORS.find((c) => c.value === tool.color)?.label || ''}（押すと色を選べる）`, dropSvg(tool.color, 26),
           () => { paletteOpen = !paletteOpen; paintTools(); }),
-        paletteOpen && el('div', { class: 'palette' }, COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, el('i', { class: 'dot dot-l', 'data-c': c.value }),
+        paletteOpen && el('div', { class: 'palette' }, COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, dropSvg(c.value, 26),
           () => { paletteOpen = false; setTool({ color: c.value, mode: tool.mode === 'eraser' ? 'pen' : tool.mode }); })))),
       el('hr'),
       state.view?.kind === 'plan' && Object.keys(MARK_SHAPES).map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
@@ -288,6 +310,7 @@ export async function render(main, { projectId, floor }) {
   // 図面をタップしてマークを置く：同じ形・同じ色がもうあれば、聞かずにその器具として置く
   function placeMark(plan, x, y) {
     const m = { id: null, shape: tool.shape, color: tool.color, x, y, kind: kindOf(p, tool.shape, tool.color) };
+    if (floorOnlyNow()) m.only = floor; // 書く先が「この階だけ」
     if (!m.kind) return editMark(plan, m); // 初めての組み合わせ → 器具の種類を入れてもらう
     m.id = newId();
     pv?.beforeChange(); // 「元に戻す」で取り消せるように
@@ -328,7 +351,15 @@ export async function render(main, { projectId, floor }) {
         trySave(saveProject(p));
       } },
     ];
-    if (!isNew) buttons.unshift({ label: 'このマークを削除', class: 'danger push-left', onclick: () => { pv?.beforeChange(); note.marks.splice(note.marks.indexOf(m), 1); refreshPlan(); trySave(saveProject(p)); } });
+    // 書く先が「この階だけ」で共通のマークなら、消さずにこの階でだけ外す
+    const hideOnly = !isNew && floorOnlyNow() && !m.only;
+    if (!isNew) buttons.unshift({ label: hideOnly ? `${floor}でだけ外す` : 'このマークを削除', class: 'danger push-left', onclick: () => {
+      pv?.beforeChange();
+      const i = note.marks.indexOf(m);
+      if (hideOnly) note.marks.splice(i, 1, { ...m, hide: [...(m.hide || []), floor] });
+      else note.marks.splice(i, 1);
+      refreshPlan(); trySave(saveProject(p));
+    } });
     const known = [...new Set([...allMarks(p).map((x) => x.kind).filter(Boolean), ...KIND_SUGGEST])];
     modal(isNew ? 'マークを置く' : 'マークを変更',
       el('div', { class: 'mark-form' },
@@ -340,6 +371,26 @@ export async function render(main, { projectId, floor }) {
         el('datalist', { id: 'kind-list' }, known.map((k) => el('option', { value: k })))),
       buttons);
     if (isNew) setTimeout(() => kind.focus(), 50);
+  }
+
+  // この階でだけ外したマーク（薄いマーク）を押したとき：この階でも数えるように戻す
+  function restoreMark(plan, m) {
+    modal('外したマークを戻す', el('div', {},
+      el('p', { class: 'legend-del' }, markSvg(m.shape, m.color, 22), el('b', {}, m.kind || '（種類未入力）')),
+      el('p', {}, `このマークは ${floor} でだけ外してあります（${floor} では数えていません）。`)), [
+      { label: 'やめる' },
+      { label: `${floor}でも数える`, class: 'primary', onclick: () => {
+        const note = planNote(plan);
+        const i = note.marks.indexOf(m);
+        if (i < 0) return;
+        pv?.beforeChange();
+        const hide = (m.hide || []).filter((f) => f !== floor);
+        const back = { ...m, hide };
+        if (!hide.length) delete back.hide;
+        note.marks.splice(i, 1, back);
+        refreshPlan(); trySave(saveProject(p));
+      } },
+    ]);
   }
 
   // ================= 右：メニュー =================
@@ -398,7 +449,7 @@ export async function render(main, { projectId, floor }) {
     // 待機中・読み取り中の写真（押した順）
     const reading = allPhotos().filter((x) => ocrLabel(x.ph)).sort((a, b) => (a.ph.ocr.state === 'run' ? -1 : 0) - (b.ph.ocr.state === 'run' ? -1 : 0));
     modelBox.replaceChildren(...[
-      el('h4', {}, icon('fixture', 18), '型番',
+      el('h4', {}, icon('fixture', 18), '器具',
         el('small', {}, busy ? `読み取り ${busy}枚` : `登録 ${models.length}件`)),
       reading.length > 0 && el('ul', { class: 'model-list reading' }, reading.map(({ ph, floor: f, place }) => el('li', {},
         imgFor(ph.thumb || ph.blob, { class: 'model-img', alt: '' }),
@@ -503,7 +554,8 @@ export async function render(main, { projectId, floor }) {
     const note = plan && planNote(plan);
     const memo = note && el('textarea', { rows: 4, placeholder: 'この図面についてのメモ（出力するとき、図面の画像と一緒に保存）', oninput: () => { note.memo = memo.value; saveProject(p, { soon: true }); } }, note.memo);
     const legend = legendOf(allMarks(p));
-    const here = (g) => (note ? note.marks.filter((m) => m.shape === g.shape && m.color === g.color).length : 0);
+    // この階で数える台数（共通の図面は、この階だけのものを足し、この階で外したものを引く）
+    const here = (g) => (note ? note.marks.filter((m) => m.shape === g.shape && m.color === g.color && countsOn(m, floor)).length : 0);
     const onTool = (g) => tool.mode === 'mark' && tool.shape === g.shape && tool.color === g.color;
     return [
       note && el('div', { class: 'menu-sec' },
@@ -511,7 +563,7 @@ export async function render(main, { projectId, floor }) {
         memo),
       // マークの凡例：案件の全部の階で共通。同じ形・同じ色（＝同じ器具）は 1行。押すとそのマークを置ける
       el('div', { class: 'menu-sec' },
-        el('h4', {}, icon('place', 18), 'マーク（凡例）', el('small', {}, '全階共通')),
+        el('h4', {}, icon('fixture', 18), '器具', el('small', {}, '全階共通')),
         el('label', { class: 'check-row' },
           el('input', { type: 'checkbox', checked: showLabels, onchange: (e) => setShowLabels(e.target.checked) }),
           '図面のマークの横に器具の種類を出す'),
@@ -519,8 +571,8 @@ export async function render(main, { projectId, floor }) {
           ? el('ul', { class: 'mark-list' }, legend.map((g) => el('li', { class: onTool(g) ? 'picked' : '' },
               el('button', { class: 'grow', title: 'このマークを置く', onclick: () => pickLegend(g) },
                 markSvg(g.shape, g.color, 22),
-                el('span', { class: 'mark-text grow stack' }, el('b', {}, g.kind || '（種類未入力）'),
-                  el('small', { class: 'sub' }, note ? `この図面 ${here(g)}／全 ${g.count}` : `全 ${g.count}個`))),
+                el('span', { class: 'mark-text grow' }, el('b', {}, g.kind || '（種類未入力）'),
+                  el('small', { class: 'sub' }, note ? `${floor} ${here(g)}台／建物全体 ${g.count}台` : `建物全体 ${g.count}台`))),
               el('button', { class: 'icon-btn', 'aria-label': '器具の種類を変える', title: '器具の種類を変える', onclick: () => editKind(g) }, icon('edit', 18)),
               el('button', { class: 'icon-btn danger', 'aria-label': 'この凡例を消す', title: 'この凡例を消す（図面のマークも消える）', onclick: () => deleteLegend(g) }, icon('trash', 18)))))
           : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます'),
@@ -552,7 +604,7 @@ export async function render(main, { projectId, floor }) {
     const name = g.kind || `${MARK_SHAPES[g.shape]}（種類未入力）`;
     modal('凡例を消す', [
       el('p', { class: 'legend-del' }, markSvg(g.shape, g.color, 22), el('b', {}, name)),
-      el('p', {}, `この凡例を消すと、図面に置いたこのマーク ${g.count}個 も、全部の階の図面から消えます。`),
+      el('p', {}, `この凡例を消すと、図面に置いたこのマーク ${g.marks}個 も、全部の階の図面から消えます。`),
       el('p', { class: 'warn' }, '元に戻せません。'),
     ], [
       { label: 'やめる' },
@@ -585,9 +637,11 @@ export async function render(main, { projectId, floor }) {
     const map = new Map();
     for (const m of marks) {
       const k = `${m.shape}|${m.color}`;
-      if (!map.has(k)) map.set(k, { shape: m.shape, color: m.color, kind: kindOf(p, m.shape, m.color), count: 0 });
-      map.get(k).count++;
+      if (!map.has(k)) map.set(k, { shape: m.shape, color: m.color, kind: kindOf(p, m.shape, m.color), count: 0, marks: 0 });
+      map.get(k).marks++;
     }
+    // 台数は建物全体（階ごとに数えて足す）。marks は置いたマークの数（凡例を消すときの確認に使う）
+    for (const g of map.values()) g.count = countInBuilding(p, g.shape, g.color);
     return [...map.values()];
   }
 
@@ -664,26 +718,3 @@ export async function render(main, { projectId, floor }) {
   draw();
 }
 
-// ●▲■ の形（SVG）
-function markSvg(shape, color, size) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size);
-  svg.classList.add('mark-svg');
-  if (shape === 'cross') {
-    // ×（白いふちは付けない）
-    const path = document.createElementNS(NS, 'path');
-    path.setAttribute('d', 'M5 5L19 19M19 5L5 19'); path.setAttribute('fill', 'none'); path.setAttribute('stroke', color);
-    path.setAttribute('stroke-width', 4); path.setAttribute('stroke-linecap', 'round');
-    svg.append(path);
-    return svg;
-  }
-  // ●▲■（白いふちは付けない）
-  const s = document.createElementNS(NS, shape === 'circle' ? 'circle' : shape === 'square' ? 'rect' : 'path');
-  if (shape === 'circle') { s.setAttribute('cx', 12); s.setAttribute('cy', 12); s.setAttribute('r', 9); }
-  else if (shape === 'square') { s.setAttribute('x', 3.5); s.setAttribute('y', 3.5); s.setAttribute('width', 17); s.setAttribute('height', 17); s.setAttribute('rx', 1.5); }
-  else s.setAttribute('d', 'M12 2.5L22 20.5H2z');
-  s.setAttribute('fill', color);
-  svg.append(s);
-  return svg;
-}

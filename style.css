@@ -94,6 +94,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .table thead th { color: var(--sub); font-size: 13px; font-weight: normal; }
 .table tbody th { font-size: 17px; }
 .table tr.dim th, .table tr.dim td { color: var(--sub); }
+/* 器具ごとの台数（案件情報） */
+.fixture-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.fixture-list li { display: inline-flex; align-items: center; gap: 5px; }
+.fixture-list b { font-size: 16px; }
+.floor-fixtures td { padding-top: 8px; padding-bottom: 8px; }
+.floor-fixtures th:first-child { width: 4em; }
 
 /* ---------- 案件一覧 ---------- */
 .rows { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
@@ -187,6 +193,13 @@ main.full { max-width: none; padding: 0; }
 .marks-layer { position: absolute; inset: 0; pointer-events: none; }
 .marks-layer .mark { pointer-events: none; }
 .marks-layer.clickable .mark { pointer-events: auto; cursor: pointer; }
+/* 共通の図面で、この階でだけ外したマーク：薄く・赤い斜線。どの道具のときでも押せる（押すと戻せる） */
+.marks-layer .mark.off-here { pointer-events: auto; cursor: pointer; }
+.mark.off-here .mark-svg { opacity: 0.3; filter: none; }
+.mark.off-here::after { content: ''; position: absolute; left: 50%; top: 50%; width: 70%; height: 2.5px; background: #d62828; border-radius: 2px; transform: translate(-50%, -50%) rotate(-45deg); }
+.mark.off-here .mark-label { opacity: 0.5; text-decoration: line-through; }
+/* この階だけのマークの印（例：3F） */
+.mark-only { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -6px); padding: 0 4px; border-radius: 6px; font-size: 10px; font-weight: bold; line-height: 14px; background: var(--accent); color: #fff; white-space: nowrap; }
 .width-label { font-weight: bold; font-size: 15px; }
 /* 色：選んでいる色の横にパレットを出す */
 .color-pick { position: relative; display: flex; }
@@ -196,6 +209,9 @@ main.full { max-width: none; padding: 0; }
   background: var(--panel); border-radius: 12px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25); }
 .palette .icon-btn { border: none; min-height: 44px; }
 .palette .icon-btn.on { background: #e3ecfb; box-shadow: inset 0 0 0 2px var(--accent); }
+.scope-label { display: flex; flex-direction: column; align-items: center; line-height: 1.1; color: var(--accent); }
+.scope-label small { font-size: 9px; color: var(--sub); }
+.scope-label b { font-size: 11px; white-space: nowrap; }
 .input-label { font-weight: bold; font-size: 12px; color: var(--accent); }
 /* マーク・線の濃さ（右のメニューの凡例の下） */
 .opacity-row { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 8px; font-size: 14px; }
@@ -219,7 +235,9 @@ main.full { max-width: none; padding: 0; }
 .mark-list li .icon-btn { width: 44px; flex: none; padding: 0; justify-content: center; }
 .mark-list li > button { min-height: 44px; padding-top: 2px; padding-bottom: 2px; }
 .mark-list li > button.grow { padding-left: 10px; padding-right: 8px; }
-.mark-list .mark-text { line-height: 1.2; }
+/* 器具名の上と「この図面 ○／全 ○」の下の隙間をそろえる：行の高さを文字の大きさぴったりにして、上下の余白で調整 */
+.mark-list .mark-text { line-height: 1; gap: 5px; padding: 9px 0; }
+.mark-list .mark-text b, .mark-list .mark-text small { line-height: 1; }
 .look-rows { margin-top: 6px; }
 .look-rows .opacity-row { margin-top: 0; min-height: 40px; }
 .look-rows .opacity-row > span { width: 7.5em; flex: none; }
