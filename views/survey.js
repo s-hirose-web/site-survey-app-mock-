@@ -1,5 +1,5 @@
 // 現場調査画面
-//  左：見る場所（写真の一覧 ⇔ 写真1枚 ⇔ 図面）。図面には ●▲■× のマーク（器具の種類・色）を置ける
+//  左：見る場所（写真の一覧 ⇔ 写真1枚 ⇔ 図面）。図面には ●▲■ のマーク（器具の種類・色）を置ける
 //      同じ形・同じ色のマークは同じ器具：すでにあれば聞かずにその種類で置く。初めての組み合わせのときだけ種類を入れてもらう
 //  右：メニュー（階・場所・写真。図面を見ているときは 階・図面のメモ・マークの一覧）。× で閉じられる
 //      写真の一覧は全部の階を 1画面に上から並べる（スクロールで見る）。メニューの階・場所は「撮影先」
@@ -14,13 +14,13 @@
 //        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
 //  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612031730';
-import { icon } from '../lib/icons.js?v=202612031730';
-import { markSvg, dropSvg } from '../lib/mark-svg.js?v=202612031730';
-import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612031730';
-import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind, countsOn, countInBuilding,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612031730';
-import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612031730';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612071559';
+import { icon } from '../lib/icons.js?v=202612071559';
+import { markSvg, dropSvg } from '../lib/mark-svg.js?v=202612071559';
+import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612071559';
+import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, PICK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind, countsOn, countInBuilding,
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612071559';
+import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612071559';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -291,7 +291,7 @@ export async function render(main, { projectId, floor }) {
         paletteOpen && el('div', { class: 'palette' }, COLORS.map((c) => btn(tool.color === c.value, `色：${c.label}`, dropSvg(c.value, 26),
           () => { paletteOpen = false; setTool({ color: c.value, mode: tool.mode === 'eraser' ? 'pen' : tool.mode }); })))),
       el('hr'),
-      state.view?.kind === 'plan' && Object.keys(MARK_SHAPES).map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
+      state.view?.kind === 'plan' && PICK_SHAPES.map((s) => btn(tool.mode === 'mark' && tool.shape === s, `マーク ${MARK_SHAPES[s]}`, markSvg(s, tool.color, 22),
         () => {
           setTool({ mode: 'mark', shape: s });
           const k = kindOf(p, s, tool.color);
@@ -331,7 +331,7 @@ export async function render(main, { projectId, floor }) {
     const colors = el('div', { class: 'row' });
     const same = () => allMarks(p).filter((x) => x !== m && x.shape === pick.shape && x.color === pick.color).length;
     const paint = () => {
-      shapes.replaceChildren(...Object.keys(MARK_SHAPES).map((s) => el('button', { class: `icon-btn${pick.shape === s ? ' on' : ''}`, 'aria-label': MARK_SHAPES[s], onclick: () => repick({ shape: s }) }, markSvg(s, pick.color, 24))));
+      shapes.replaceChildren(...PICK_SHAPES.map((s) => el('button', { class: `icon-btn${pick.shape === s ? ' on' : ''}`, 'aria-label': MARK_SHAPES[s], onclick: () => repick({ shape: s }) }, markSvg(s, pick.color, 24))));
       colors.replaceChildren(...COLORS.map((c) => el('button', { class: `icon-btn${pick.color === c.value ? ' on' : ''}`, 'aria-label': c.label, onclick: () => repick({ color: c.value }) }, el('i', { class: 'dot', 'data-c': c.value }))));
       const n = same();
       hint.textContent = n ? `同じ形・同じ色のマークがほかに ${n}個あります。器具の種類を変えると、それも全部変わります` : '';
@@ -575,7 +575,7 @@ export async function render(main, { projectId, floor }) {
                   el('small', { class: 'sub' }, note ? `${floor} ${here(g)}台／建物全体 ${g.count}台` : `建物全体 ${g.count}台`))),
               el('button', { class: 'icon-btn', 'aria-label': '器具の種類を変える', title: '器具の種類を変える', onclick: () => editKind(g) }, icon('edit', 18)),
               el('button', { class: 'icon-btn danger', 'aria-label': 'この凡例を消す', title: 'この凡例を消す（図面のマークも消える）', onclick: () => deleteLegend(g) }, icon('trash', 18)))))
-          : el('p', { class: 'sub' }, '左の道具で ●▲■× を選んで図面をタップすると、器具のマークを置けます'),
+          : el('p', { class: 'sub' }, '左の道具で ●▲■ を選んで図面をタップすると、器具のマークを置けます'),
         legend.length > 0 && el('p', { class: 'sub' }, '凡例を押すと、そのマークを図面に置けます（どの階の図面でも同じ器具として数えます）'),
         el('div', { class: 'look-rows' }, Object.keys(PLAN_LOOK).map(lookRow))),
     ].filter(Boolean);
@@ -626,6 +626,7 @@ export async function render(main, { projectId, floor }) {
 
   // 凡例を押したとき：そのマーク（形・色）を置く道具にする
   function pickLegend(g) {
+    if (!PICK_SHAPES.includes(g.shape)) { toast('× のマークはなくしたので、新しく置けません。いらなければごみ箱で消せます'); return; }
     if (!plans[state.view?.index]) { toast(`${floor} の図面が登録されていないので、マークは置けません`); return; }
     setTool({ mode: 'mark', shape: g.shape, color: g.color });
     drawMenu();

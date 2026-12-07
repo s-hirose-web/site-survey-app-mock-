@@ -1,13 +1,14 @@
 // 案件情報：登録した情報と、現場調査で集めた情報（階ごと）を見る
 //   ヘッダーに「案件情報　案件名」。左上の「戻る」で案件一覧へ ／「現場調査をはじめる」→ 現場調査画面
-//   メニュー欄：「調査結果を出力する」→ 書き出し（写真は JPEG、階・場所・メモを中に書き込む）／「図面を登録する」→ 図面登録画面
+//   メニュー欄：「調査結果を出力する」→ zip を作る（views\export-dialog.js・lib\export.js）／「図面を登録する」→ 図面登録画面
 //   建物全体の調査結果・階ごとの調査結果：器具ごとの台数（図面のマークの数。何階か共通の図面は階ごとに数える）
 //   案件情報の「編集」：案件名・階数（最低階〜最上階）・特殊階を変える、案件を削除する
-import { el, modal, notYet, setPageTitle, toast } from '../lib/dom.js?v=202612031730';
-import { icon } from '../lib/icons.js?v=202612031730';
+import { el, modal, setPageTitle, toast } from '../lib/dom.js?v=202612071559';
+import { icon } from '../lib/icons.js?v=202612071559';
 import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf,
-  plansOf, planNote, allMarks, kindOf, marksOnFloor } from '../lib/data.js?v=202612031730';
-import { markSvg } from '../lib/mark-svg.js?v=202612031730';
+  plansOf, planNote, allMarks, kindOf, marksOnFloor } from '../lib/data.js?v=202612071559';
+import { markSvg } from '../lib/mark-svg.js?v=202612071559';
+import { exportDialog } from './export-dialog.js?v=202612071559';
 
 const LOW_OPTIONS = [-5, -4, -3, -2, -1, 1];
 const HIGH_MAX = 60;
@@ -231,15 +232,4 @@ function confirmDelete(p) {
         if (await trySave(deleteProject(p))) { toast('案件を削除しました'); location.hash = '#/'; }
       } },
     ]);
-}
-
-function exportDialog(p) {
-  modal('調査結果を出力する',
-    el('div', {},
-      el('p', {}, `「${p.name}」の調査結果を書き出します。`),
-      el('ul', {},
-        el('li', {}, '写真と図面は JPEG に変換します'),
-        el('li', {}, '各 JPEG の中に「階・場所・メモ」を書き込みます'),
-        el('li', {}, '案件名は JPEG の中に書き込みません（写真だけが外に出たときに備えて）'))),
-    [{ label: 'やめる' }, { label: '出力する', class: 'primary', onclick: notYet('調査結果の出力') }]);
 }
