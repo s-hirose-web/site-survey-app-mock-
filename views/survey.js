@@ -14,13 +14,13 @@
 //        登録した型番は、マークの「器具の種類」を入れるときに写真付きの候補として出る
 //  凡例：同じ形・同じ色のマーク（器具）は案件で共通。どの階の図面でも同じ凡例が出て、押すとそのマークを置ける
 // 追加・変更したものは、そのたびにこの端末の中（IndexedDB）に保存する
-import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612071559';
-import { icon } from '../lib/icons.js?v=202612071559';
-import { markSvg, dropSvg } from '../lib/mark-svg.js?v=202612071559';
-import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612071559';
+import { el, modal, pickImages, setPageTitle, toast } from '../lib/dom.js?v=202612071813';
+import { icon } from '../lib/icons.js?v=202612071813';
+import { markSvg, dropSvg } from '../lib/mark-svg.js?v=202612071813';
+import { createPlanCanvas, PEN_WIDTHS, forgetHistory } from '../lib/plan-canvas.js?v=202612071813';
 import { getProject, floorList, floorSummary, floorData, plansOf, planNote, newId, MARK_SHAPES, PICK_SHAPES, COLORS, KIND_SUGGEST, allMarks, kindOf, setKind, countsOn, countInBuilding,
-  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612071559';
-import { scanPhoto, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612071559';
+  imgFor, savePhoto, deleteBlobs, saveProject, trySave, modelsOf } from '../lib/data.js?v=202612071813';
+import { scanPhoto, warmOcr, onOcrChange, onOcrProgress, ocrBusy, resumeOcr, hasPlate, ocrLabel } from '../lib/ocr.js?v=202612071813';
 
 // 画面を作り直しても覚えておくもの
 let menuOpen = true;                          // 右のメニューを開いているか
@@ -717,5 +717,6 @@ export async function render(main, { projectId, floor }) {
 
   resumeOcr(p); // 読み取りの途中で閉じた写真があれば、続きを読む
   draw();
+  setTimeout(() => { if (survey.isConnected) warmOcr(); }, 1500); // 型番の読み取りの先読み（写真・図面を出すのを先にする）
 }
 

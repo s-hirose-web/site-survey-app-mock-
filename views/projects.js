@@ -2,9 +2,9 @@
 // 一覧の上の「取り込み」欄：iPad で調査して出力したデータを、PC で開くときに取り込む（ドラッグ＆ドロップかクリックで選ぶ）
 //   出力データには案件名を入れない（漏れたときの備え）ので、取り込むときに案件名を付けるか、既存の案件を選ぶ
 // モック：ファイルを受け取って確認の窓を出すところまで。中身の読み込みはまだ
-import { el, modal, pickFiles, toast } from '../lib/dom.js?v=202612071559';
-import { icon } from '../lib/icons.js?v=202612071559';
-import { listProjects, floorList, floorSummary, dateOf } from '../lib/data.js?v=202612071559';
+import { el, modal, pickFiles, toast } from '../lib/dom.js?v=202612071813';
+import { icon } from '../lib/icons.js?v=202612071813';
+import { listProjects, floorList, floorSummary, dateOf } from '../lib/data.js?v=202612071813';
 
 const IMPORT_ACCEPT = '.zip,.jpg,.jpeg,.json'; // 形は「調査結果を出力する」と合わせて決める
 

@@ -3,12 +3,12 @@
 //   メニュー欄：「調査結果を出力する」→ zip を作る（views\export-dialog.js・lib\export.js）／「図面を登録する」→ 図面登録画面
 //   建物全体の調査結果・階ごとの調査結果：器具ごとの台数（図面のマークの数。何階か共通の図面は階ごとに数える）
 //   案件情報の「編集」：案件名・階数（最低階〜最上階）・特殊階を変える、案件を削除する
-import { el, modal, setPageTitle, toast } from '../lib/dom.js?v=202612071559';
-import { icon } from '../lib/icons.js?v=202612071559';
+import { el, modal, setPageTitle, toast } from '../lib/dom.js?v=202612071813';
+import { icon } from '../lib/icons.js?v=202612071813';
 import { getProject, floorList, floorSummary, floorLabel, dateOf, saveProject, deleteProject, trySave, deleteBlobs, modelsOf,
-  plansOf, planNote, allMarks, kindOf, marksOnFloor } from '../lib/data.js?v=202612071559';
-import { markSvg } from '../lib/mark-svg.js?v=202612071559';
-import { exportDialog } from './export-dialog.js?v=202612071559';
+  plansOf, planNote, allMarks, kindOf, marksOnFloor } from '../lib/data.js?v=202612071813';
+import { markSvg } from '../lib/mark-svg.js?v=202612071813';
+import { exportDialog } from './export-dialog.js?v=202612071813';
 
 const LOW_OPTIONS = [-5, -4, -3, -2, -1, 1];
 const HIGH_MAX = 60;
